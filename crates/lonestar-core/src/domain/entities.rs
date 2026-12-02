@@ -109,6 +109,8 @@ pub struct Link {
     pub target_id: String,
     #[serde(flatten)]
     pub link_kind: LinkKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -125,6 +127,31 @@ pub struct Dependency {
     pub y: f64,
     #[serde(default)]
     pub custom_properties: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+}
+
+/// Normalizes a CSS hex color string (`#rgb` or `#rrggbb`) into lowercase `#rrggbb`.
+pub fn normalize_hex_color(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    let hex = trimmed.strip_prefix('#')?;
+    if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    match hex.len() {
+        3 => {
+            let expanded: String = hex
+                .chars()
+                .flat_map(|c| {
+                    let lc = c.to_ascii_lowercase();
+                    [lc, lc]
+                })
+                .collect();
+            Some(format!("#{expanded}"))
+        }
+        6 => Some(format!("#{}", hex.to_ascii_lowercase())),
+        _ => None,
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
@@ -182,5 +209,13 @@ impl DiagramModel {
 
     pub fn find_element_mut(&mut self, id: &str) -> Option<&mut IntentionalElement> {
         self.elements.iter_mut().find(|e| e.id == id)
+    }
+
+    pub fn find_link_mut(&mut self, id: &str) -> Option<&mut Link> {
+        self.links.iter_mut().find(|l| l.id == id)
+    }
+
+    pub fn find_dependency_mut(&mut self, id: &str) -> Option<&mut Dependency> {
+        self.dependencies.iter_mut().find(|d| d.id == id)
     }
 }

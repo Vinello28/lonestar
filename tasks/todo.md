@@ -191,3 +191,15 @@
   - Tauri keeps JS listeners across page reloads (no cleanup on page load in 2.12.5): a stale close listener only means the native close is deferred to the reloaded page's own listener. Reloads only happen in dev (HMR).
   - Tests: Vitest 39 passed (+3: confirm asked only when dirty and answer honoured, close-guard wiring incl. `core:window:allow-destroy` and the macOS Quit item, Save button). Rust: fmt clean, clippy 0 warnings, 18 + 2 tests passed.
   - Smoke: `tauri dev` started with the custom menu installed (setup returned Ok, no panic). Interactive close / Cmd+Q / Save button not exercised by me: manual check pending.
+
+## Phase 19: Link Coloring & Cowboy Panda Logo
+- [x] Rust `lonestar-core`: add `normalize_hex_color`, optional `color` field on `Link` & `Dependency`, `ModelService::set_link_color` / `set_dependency_color`, piStar `display.color` export/import & native JSON sanitization, plus unit tests
+- [x] Frontend domain/codec/store: add `color?: string` on `Link` & `Dependency`, `src/domain/linkColors.ts` presets & hex normalizer, `pistarCodec.ts` `display.color` round-trip, `modelStore.updateLinkColor` / `updateDependencyColor`, and preserve `color` in `updateLinkKind`
+- [x] Frontend Canvas & Inspector: dynamic per-color SVG `<marker>`s in `Canvas.svelte`, custom stroke/marker/selection halo in `LinkEdge.svelte` & `DependencyNode.svelte` (preserving SVG/PNG export parity), and swatch + native `<input type="color">` picker in `Inspector.svelte`
+- [x] Cowboy Panda Logo (`public/logo.jpg`): generate rounded transparent PNG icons (`src-tauri/icons/*`, `public/favicon.png`, `docs/favicon.png`, `docs/logo.png`) and update `CowboyPandaIcon.svelte`, `index.html`, `docs/index.html`, `docs/styles.css`, and `README.md`
+- [x] Tests & full verification (`cargo fmt`, `cargo clippy`, `cargo test`, `npm run check`, `npm test`, `npm run build`)
+- Review:
+  - Link & Dependency colors are optional `#rrggbb` hex strings (`Option<String>` in Rust, `color?: string` in TS); default/uncolored links omit the field in native JSON and `display` in piStar JSON, preserving full backward compatibility.
+  - Per-color SVG `<marker>` definitions in `Canvas.svelte` + concrete hex paints on `LinkEdge.svelte` / `DependencyNode.svelte` work seamlessly with `exportService.ts` SVG/PNG exports, while `.editor-only` selection halos keep colored links visibly selected without polluting exports.
+  - Replaced the vector Cowboy Panda icon across UI, favicons, docs, README, and all Tauri desktop bundles (`src-tauri/icons/*`) with assets generated from `public/logo.jpg`.
+  - Verified: `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` (`lonestar_lib`: 2 passed, 1 ignored; `istar_metamodel_tests`: 20 passed), `npm run check`, `npm test` (44 passed), and `npm run build`.

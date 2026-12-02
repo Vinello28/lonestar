@@ -1007,6 +1007,7 @@ pub fn execute_agent_operations(
                             x: 200.0,
                             y: 200.0,
                             custom_properties: BTreeMap::new(),
+                            color: None,
                         };
                         match ModelService::add_dependency(model, dep) {
                             Ok(created_dep) => {
@@ -1232,6 +1233,7 @@ pub fn execute_agent_operations(
                     x: 200.0,
                     y: 200.0,
                     custom_properties: BTreeMap::new(),
+                    color: None,
                 };
                 if let Err(err) = validate_proposed_dependency(model, &dep) {
                     report.errors.push(format!(

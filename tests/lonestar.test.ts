@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import {
@@ -8,6 +8,11 @@ import {
   validateProposedDependencyClient,
   validateProposedLinkClient,
 } from '../src/domain/istarRules';
+import {
+  colorMarkerSlug,
+  LINK_COLOR_PRESETS,
+  normalizeLinkColor,
+} from '../src/domain/linkColors';
 import type { DiagramModel } from '../src/domain/types';
 import {
   computeDiagramBounds,
@@ -1340,5 +1345,132 @@ describe('Close guard for unsaved changes & toolbar Save button', () => {
     const saveButton = toolbar.slice(toolbar.indexOf('save-btn"'));
     expect(saveButton.slice(0, 1200)).toContain('onclick={() => saveDocument()}');
     expect(saveButton.slice(0, 1200)).toContain('class="tb-icon-svg"');
+  });
+});
+
+describe('Link coloring & Cowboy Panda logo', () => {
+  it('normalizes link color presets, hex formats, and marker slugs', () => {
+    expect(LINK_COLOR_PRESETS.length).toBe(8);
+    for (const preset of LINK_COLOR_PRESETS) {
+      expect(normalizeLinkColor(preset.hex)).toBe(preset.hex);
+      expect(colorMarkerSlug(preset.hex)).toBe(preset.hex.slice(1));
+    }
+    expect(normalizeLinkColor(' #F0A ')).toBe('#ff00aa');
+    expect(normalizeLinkColor('#2B6CB0')).toBe('#2b6cb0');
+    expect(normalizeLinkColor('')).toBeNull();
+    expect(normalizeLinkColor('rgb(1,2,3)')).toBeNull();
+    expect(normalizeLinkColor('#12345')).toBeNull();
+  });
+
+  it('updates, resets, undoes/redoes, and preserves link & dependency colors across kind edits', () => {
+    modelStore.openDocument(getBuiltinTemplateClient('travel'));
+    expect(modelStore.isDirty).toBe(false);
+
+    // Invalid hex rejected cleanly
+    expect(modelStore.updateLinkColor('l-1', 'bad-hex')).not.toBeNull();
+    expect(modelStore.updateDependencyColor('d-1', '#12')).not.toBeNull();
+    expect(modelStore.isDirty).toBe(false);
+
+    // Setting link and dependency color marks dirty and supports Undo/Redo
+    expect(modelStore.updateLinkColor('l-1', ' #C93B2B ')).toBeNull();
+    expect(modelStore.model.links.find((l) => l.id === 'l-1')?.color).toBe('#c93b2b');
+    expect(modelStore.isDirty).toBe(true);
+
+    expect(modelStore.updateDependencyColor('d-1', '#2B6CB0')).toBeNull();
+    expect(modelStore.model.dependencies.find((d) => d.id === 'd-1')?.color).toBe('#2b6cb0');
+
+    // Live picker drag with recordHistory = false records only one snapshot on first move
+    expect(modelStore.updateLinkColor('l-5', '#1d7f7a', true)).toBeNull();
+    expect(modelStore.updateLinkColor('l-5', '#7e49b8', false)).toBeNull();
+    expect(modelStore.model.links.find((l) => l.id === 'l-5')?.color).toBe('#7e49b8');
+
+    // Toggling refinement and cycling contribution preserve link colors
+    modelStore.toggleRefinement('l-1');
+    expect(modelStore.model.links.find((l) => l.id === 'l-1')?.kind).toBe('orRefinement');
+    expect(modelStore.model.links.find((l) => l.id === 'l-1')?.color).toBe('#c93b2b');
+
+    modelStore.cycleContribution('l-5');
+    const l5After = modelStore.model.links.find((l) => l.id === 'l-5');
+    expect(l5After?.kind).toBe('contribution');
+    if (l5After?.kind === 'contribution') {
+      expect(l5After.value).toBe('hurt');
+    }
+    expect(l5After?.color).toBe('#7e49b8');
+
+    // Resetting to default removes the `color` key cleanly
+    expect(modelStore.updateLinkColor('l-1', null)).toBeNull();
+    expect('color' in modelStore.model.links.find((l) => l.id === 'l-1')!).toBe(false);
+    expect(modelStore.updateDependencyColor('d-1', null)).toBeNull();
+    expect('color' in modelStore.model.dependencies.find((d) => d.id === 'd-1')!).toBe(false);
+
+    // Undo restores previous dependency color
+    modelStore.undo();
+    expect(modelStore.model.dependencies.find((d) => d.id === 'd-1')?.color).toBe('#2b6cb0');
+    modelStore.redo();
+    expect('color' in modelStore.model.dependencies.find((d) => d.id === 'd-1')!).toBe(false);
+  });
+
+  it('round-trips colored links and dependencies in LoneStar JSON and piStar JSON', () => {
+    const model = getBuiltinTemplateClient('travel');
+    const l1 = model.links.find((l) => l.id === 'l-1')!;
+    l1.color = '#c93b2b';
+    const d1 = model.dependencies.find((d) => d.id === 'd-1')!;
+    d1.color = '#2b6cb0';
+
+    // LoneStar JSON round-trip preserves valid colors and strips invalid ones
+    const loneStarJson = exportModelToLoneStarJson(model);
+    const tampered = loneStarJson.replace('#2b6cb0', 'invalid-hex');
+    const loadedLoneStar = importAnyJsonModel(tampered);
+    expect(loadedLoneStar.links.find((l) => l.id === 'l-1')?.color).toBe('#c93b2b');
+    expect('color' in loadedLoneStar.dependencies.find((d) => d.id === 'd-1')!).toBe(false);
+
+    // piStar JSON round-trip stores colors in display and omits uncolored entries
+    const pistarJson = exportModelToPiStarJson(model);
+    const parsedPiStar = JSON.parse(pistarJson) as {
+      display: Record<string, { color?: string }>;
+    };
+    expect(parsedPiStar.display['l-1']?.color).toBe('#c93b2b');
+    expect(parsedPiStar.display['d-1']?.color).toBe('#2b6cb0');
+    expect(parsedPiStar.display['l-2']).toBeUndefined();
+    expect(parsedPiStar.display['d-2']).toBeUndefined();
+
+    const loadedPiStar = importAnyJsonModel(pistarJson);
+    expect(loadedPiStar.links.find((l) => l.id === 'l-1')?.color).toBe('#c93b2b');
+    expect('color' in loadedPiStar.links.find((l) => l.id === 'l-2')!).toBe(false);
+    expect(loadedPiStar.dependencies.find((d) => d.id === 'd-1')?.color).toBe('#2b6cb0');
+    expect('color' in loadedPiStar.dependencies.find((d) => d.id === 'd-2')!).toBe(false);
+  });
+
+  it('preserves custom hex strokes and per-color SVG markers during standalone SVG export', () => {
+    const rawSvg = `<svg xmlns="http://www.w3.org/2000/svg"><defs><marker id="marker-or-c93b2b" orient="auto-start-reverse"><path d="M 1 1.5 L 11 6 L 1 10.5 Z" fill="#c93b2b"/></marker><marker id="marker-open-2b6cb0" orient="auto-start-reverse"><path d="M 2 2 L 10 6 L 2 10" fill="none" stroke="#2b6cb0"/></marker></defs><line stroke="#c93b2b" marker-end="url(#marker-or-c93b2b)"/><line stroke="#2b6cb0" marker-end="url(#marker-open-2b6cb0)"/></svg>`;
+    const exported = resolveStandaloneSvgAttributeValues(rawSvg, 'dark');
+    expect(exported).toContain('id="marker-or-c93b2b"');
+    expect(exported).toContain('id="marker-open-2b6cb0"');
+    expect(exported).toContain('fill="#c93b2b"');
+    expect(exported).toContain('stroke="#2b6cb0"');
+    expect(exported).toContain('marker-end="url(#marker-or-c93b2b)"');
+    expect(exported).toContain('marker-end="url(#marker-open-2b6cb0)"');
+    expect(exported).toContain('orient="auto"');
+  });
+
+  it('wires public/logo.jpg and derived Cowboy Panda icons across UI, docs, README, and Tauri', () => {
+    const iconComp = readFileSync(
+      resolve(process.cwd(), 'src/presentation/shapes/CowboyPandaIcon.svelte'),
+      'utf8',
+    );
+    const indexHtml = readFileSync(resolve(process.cwd(), 'index.html'), 'utf8');
+    const docsHtml = readFileSync(resolve(process.cwd(), 'docs/index.html'), 'utf8');
+    const readme = readFileSync(resolve(process.cwd(), 'README.md'), 'utf8');
+
+    expect(iconComp).toContain('src="./logo.jpg"');
+    expect(indexHtml).toContain('./favicon.png');
+    expect(docsHtml).toContain('./favicon.png');
+    expect(docsHtml).toContain('./logo.png');
+    expect(readme).toContain('./public/logo.jpg');
+    expect(existsSync(resolve(process.cwd(), 'public/logo.jpg'))).toBe(true);
+    expect(existsSync(resolve(process.cwd(), 'public/favicon.png'))).toBe(true);
+    expect(existsSync(resolve(process.cwd(), 'docs/favicon.png'))).toBe(true);
+    expect(existsSync(resolve(process.cwd(), 'docs/logo.png'))).toBe(true);
+    expect(existsSync(resolve(process.cwd(), 'src-tauri/icons/icon.png'))).toBe(true);
   });
 });

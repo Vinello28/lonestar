@@ -43,6 +43,7 @@ export type Link = LinkKind & {
   id: string;
   sourceId: string;
   targetId: string;
+  color?: string;
 };
 
 export interface Dependency {
@@ -56,6 +57,7 @@ export interface Dependency {
   x: number;
   y: number;
   customProperties: Record<string, string>;
+  color?: string;
 }
 
 export interface DiagramMetadata {

@@ -5,6 +5,7 @@ import {
   validateProposedDependencyClient,
   validateProposedLinkClient,
 } from '../domain/istarRules';
+import { normalizeLinkColor } from '../domain/linkColors';
 import type {
   Actor,
   ActorKind,
@@ -30,6 +31,30 @@ function uid(prefix: string): string {
 
 function cloneModel(model: DiagramModel): DiagramModel {
   return JSON.parse(JSON.stringify(model)) as DiagramModel;
+}
+
+function resolveColorPatch(
+  color: string | null,
+): { ok: true; value: string | null } | { ok: false; error: string } {
+  if (color === null || color.trim() === '') {
+    return { ok: true, value: null };
+  }
+  const normalized = normalizeLinkColor(color);
+  if (!normalized) {
+    return { ok: false, error: 'Invalid hex color. Expected #rrggbb.' };
+  }
+  return { ok: true, value: normalized };
+}
+
+function withCanonicalColor<T extends { color?: string }>(
+  item: T,
+  color: string | null,
+): T {
+  if (color) {
+    return { ...item, color };
+  }
+  const { color: _omitted, ...rest } = item;
+  return rest as T;
 }
 
 class ModelStore {
@@ -381,6 +406,7 @@ class ModelStore {
               sourceId: l.sourceId,
               targetId: l.targetId,
               ...targetKind,
+              ...(l.color ? { color: l.color } : {}),
             }
           : l,
       );
@@ -411,8 +437,43 @@ class ModelStore {
       sourceId: link.sourceId,
       targetId: link.targetId,
       ...newKind,
+      ...(link.color ? { color: link.color } : {}),
     };
     this.model.links = this.model.links.map((l) => (l.id === linkId ? updated : l));
+    return null;
+  }
+
+  updateLinkColor(
+    linkId: string,
+    color: string | null,
+    recordHistory = true,
+  ): string | null {
+    const link = this.model.links.find((l) => l.id === linkId);
+    if (!link) return 'Link not found';
+    const resolved = resolveColorPatch(color);
+    if (!resolved.ok) return resolved.error;
+    if (resolved.value === normalizeLinkColor(link.color)) return null;
+    if (recordHistory) this.pushHistory();
+    this.model.links = this.model.links.map((l) =>
+      l.id === linkId ? withCanonicalColor(l, resolved.value) : l,
+    );
+    return null;
+  }
+
+  updateDependencyColor(
+    depId: string,
+    color: string | null,
+    recordHistory = true,
+  ): string | null {
+    const dep = this.model.dependencies.find((d) => d.id === depId);
+    if (!dep) return 'Dependency not found';
+    const resolved = resolveColorPatch(color);
+    if (!resolved.ok) return resolved.error;
+    if (resolved.value === normalizeLinkColor(dep.color)) return null;
+    if (recordHistory) this.pushHistory();
+    this.model.dependencies = this.model.dependencies.map((d) =>
+      d.id === depId ? withCanonicalColor(d, resolved.value) : d,
+    );
     return null;
   }
 

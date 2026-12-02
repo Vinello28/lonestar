@@ -4,8 +4,8 @@ use lonestar_core::application::{
     ModelService, PiStarInteropPort,
 };
 use lonestar_core::domain::{
-    ActorKind, ContributionValue, Dependency, DiagramModel, ElementKind, LinkKind, MetamodelError,
-    ValidationSeverity,
+    normalize_hex_color, ActorKind, ContributionValue, Dependency, DiagramModel, ElementKind,
+    LinkKind, MetamodelError, ValidationSeverity,
 };
 use lonestar_core::infrastructure::{builtin_template, PiStarJsonAdapter};
 use std::collections::BTreeMap;
@@ -220,6 +220,7 @@ fn dependency_validation_checks_actor_ownership() {
         x: 150.0,
         y: 50.0,
         custom_properties: BTreeMap::new(),
+        color: None,
     };
     assert!(ModelService::add_dependency(&mut model, bad_same_actor).is_err());
 
@@ -234,6 +235,7 @@ fn dependency_validation_checks_actor_ownership() {
         x: 200.0,
         y: 50.0,
         custom_properties: BTreeMap::new(),
+        color: None,
     };
     let err = ModelService::add_dependency(&mut model, bad_wrong_dependee_el).unwrap_err();
     assert!(matches!(
@@ -754,6 +756,7 @@ fn strict_istar2_integrity_rules_enforced() {
         source_id: "g_leaf".into(),
         target_id: "g1".into(),
         link_kind: LinkKind::OrRefinement,
+        color: None,
     });
     let mixed_issues = ModelService::validate(&mixed_model);
     assert!(mixed_issues.iter().any(|i| {
@@ -859,6 +862,7 @@ fn strict_istar2_integrity_rules_enforced() {
         x: 200.0,
         y: 50.0,
         custom_properties: BTreeMap::new(),
+        color: None,
     };
     let err_dep1 = ModelService::add_dependency(&mut model, dep_on_refined).unwrap_err();
     assert!(matches!(
@@ -879,6 +883,7 @@ fn strict_istar2_integrity_rules_enforced() {
         x: 200.0,
         y: 80.0,
         custom_properties: BTreeMap::new(),
+        color: None,
     };
     let err_dep2 = ModelService::add_dependency(&mut model, dep_on_contributed_q).unwrap_err();
     assert!(matches!(
@@ -900,6 +905,7 @@ fn strict_istar2_integrity_rules_enforced() {
         x: 200.0,
         y: 200.0,
         custom_properties: BTreeMap::new(),
+        color: None,
     };
     assert!(ModelService::add_dependency(&mut model, valid_dep).is_ok());
 
@@ -1215,4 +1221,104 @@ fn agent_direct_writes_still_apply_when_conformant() {
         "{:?}",
         error_issues(&model)
     );
+}
+
+#[test]
+fn normalize_hex_color_handles_short_full_and_invalid_inputs() {
+    assert_eq!(normalize_hex_color("#abc"), Some("#aabbcc".to_string()));
+    assert_eq!(
+        normalize_hex_color(" #C93B2B "),
+        Some("#c93b2b".to_string())
+    );
+    assert_eq!(normalize_hex_color("#123456"), Some("#123456".to_string()));
+    assert_eq!(normalize_hex_color(""), None);
+    assert_eq!(normalize_hex_color("c93b2b"), None);
+    assert_eq!(normalize_hex_color("#12345"), None);
+    assert_eq!(normalize_hex_color("#gggggg"), None);
+    assert_eq!(normalize_hex_color("red"), None);
+}
+
+#[test]
+fn link_and_dependency_color_service_and_serialization_roundtrip() {
+    let mut model = builtin_template("travel");
+
+    // Uncolored links and dependencies omit `"color"` in native JSON
+    let uncolored_json = serde_json::to_string(&model).unwrap();
+    assert!(!uncolored_json.contains("\"color\""));
+
+    // Invalid hex color and missing IDs return errors
+    assert!(ModelService::set_link_color(&mut model, "l-1", Some("invalid")).is_err());
+    assert!(ModelService::set_link_color(&mut model, "missing-link", Some("#abc")).is_err());
+    assert!(ModelService::set_dependency_color(&mut model, "d-1", Some("#12")).is_err());
+    assert!(ModelService::set_dependency_color(&mut model, "missing-dep", Some("#abc")).is_err());
+
+    // Valid colors normalize and persist
+    ModelService::set_link_color(&mut model, "l-1", Some(" #F0A ")).unwrap();
+    ModelService::set_dependency_color(&mut model, "d-1", Some("#2B6CB0")).unwrap();
+    assert_eq!(model.links[0].color.as_deref(), Some("#ff00aa"));
+    assert_eq!(model.dependencies[0].color.as_deref(), Some("#2b6cb0"));
+
+    // Native JSON round-trip preserves valid colors and sanitizes malformed ones
+    let native_json = serde_json::to_string(&model).unwrap();
+    assert!(native_json.contains("\"#ff00aa\""));
+    assert!(native_json.contains("\"#2b6cb0\""));
+    let tampered_json = native_json.replace("\"#2b6cb0\"", "\"not-a-hex\"");
+    let sanitized = PiStarJsonAdapter::import_any_json(&tampered_json).unwrap();
+    assert_eq!(sanitized.links[0].color.as_deref(), Some("#ff00aa"));
+    assert_eq!(sanitized.dependencies[0].color, None);
+
+    // piStar JSON round-trip preserves colored links/deps via `display` and omits uncolored ones
+    let adapter = PiStarJsonAdapter;
+    let pistar_json = adapter.export_pistar_json(&model).unwrap();
+    let pistar_val: serde_json::Value = serde_json::from_str(&pistar_json).unwrap();
+    assert_eq!(pistar_val["display"]["l-1"]["color"], "#ff00aa");
+    assert_eq!(pistar_val["display"]["d-1"]["color"], "#2b6cb0");
+    assert!(pistar_val["display"].get("l-2").is_none());
+    assert!(pistar_val["display"].get("d-2").is_none());
+
+    let reimported = PiStarJsonAdapter::import_any_json(&pistar_json).unwrap();
+    assert_eq!(
+        reimported
+            .links
+            .iter()
+            .find(|l| l.id == "l-1")
+            .unwrap()
+            .color
+            .as_deref(),
+        Some("#ff00aa")
+    );
+    assert_eq!(
+        reimported
+            .links
+            .iter()
+            .find(|l| l.id == "l-2")
+            .unwrap()
+            .color,
+        None
+    );
+    assert_eq!(
+        reimported
+            .dependencies
+            .iter()
+            .find(|d| d.id == "d-1")
+            .unwrap()
+            .color
+            .as_deref(),
+        Some("#2b6cb0")
+    );
+    assert_eq!(
+        reimported
+            .dependencies
+            .iter()
+            .find(|d| d.id == "d-2")
+            .unwrap()
+            .color,
+        None
+    );
+
+    // Clearing colors restores `None`
+    ModelService::set_link_color(&mut model, "l-1", None).unwrap();
+    ModelService::set_dependency_color(&mut model, "d-1", Some("   ")).unwrap();
+    assert_eq!(model.links[0].color, None);
+    assert_eq!(model.dependencies[0].color, None);
 }

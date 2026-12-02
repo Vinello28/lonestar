@@ -1,4 +1,5 @@
 import { defaultElementSize } from '../domain/istarRules';
+import { normalizeLinkColor } from '../domain/linkColors';
 import type {
   ActorKind,
   ContributionValue,
@@ -44,6 +45,7 @@ interface PiStarLink {
   source: string;
   target: string;
   label?: string;
+  color?: string;
 }
 
 interface PiStarDisplayEntry {
@@ -52,6 +54,7 @@ interface PiStarDisplayEntry {
   y?: number;
   width?: number;
   height?: number;
+  color?: string;
 }
 
 interface PiStarDocument {
@@ -163,10 +166,7 @@ function piStarToLinkKind(raw: string, label?: string): LinkKind {
 }
 
 export function exportModelToPiStarJson(model: DiagramModel): string {
-  const display: Record<
-    string,
-    { collapsed?: boolean; width?: number; height?: number }
-  > = {};
+  const display: Record<string, PiStarDisplayEntry> = {};
 
   const actors: PiStarActor[] = model.actors.map((actor) => {
     display[actor.id] = {
@@ -206,18 +206,28 @@ export function exportModelToPiStarJson(model: DiagramModel): string {
       customProperties: el.customProperties,
     }));
 
-  const dependencies: PiStarDependency[] = model.dependencies.map((dep) => ({
-    id: dep.id,
-    text: dep.dependumName,
-    type: elementKindToPiStar(dep.dependumKind),
-    x: Math.round(dep.x),
-    y: Math.round(dep.y),
-    source: dep.dependerElementId ?? dep.dependerActorId,
-    target: dep.dependeeElementId ?? dep.dependeeActorId,
-    customProperties: dep.customProperties,
-  }));
+  const dependencies: PiStarDependency[] = model.dependencies.map((dep) => {
+    const depColor = normalizeLinkColor(dep.color);
+    if (depColor) {
+      display[dep.id] = { ...(display[dep.id] ?? {}), color: depColor };
+    }
+    return {
+      id: dep.id,
+      text: dep.dependumName,
+      type: elementKindToPiStar(dep.dependumKind),
+      x: Math.round(dep.x),
+      y: Math.round(dep.y),
+      source: dep.dependerElementId ?? dep.dependerActorId,
+      target: dep.dependeeElementId ?? dep.dependeeActorId,
+      customProperties: dep.customProperties,
+    };
+  });
 
   const links: PiStarLink[] = model.links.map((link) => {
+    const linkColor = normalizeLinkColor(link.color);
+    if (linkColor) {
+      display[link.id] = { ...(display[link.id] ?? {}), color: linkColor };
+    }
     const mapped = linkKindToPiStar(link);
     return {
       id: link.id,
@@ -602,6 +612,18 @@ export function isLoneStarJsonDocument(rawInput: string): boolean {
   }
 }
 
+function sanitizeColoredEntity<T extends { color?: string }>(entity: T): T {
+  const normalized = normalizeLinkColor(entity.color);
+  if (normalized) {
+    return { ...entity, color: normalized };
+  }
+  if ('color' in entity) {
+    const { color: _omitted, ...rest } = entity;
+    return rest as T;
+  }
+  return entity;
+}
+
 export function importAnyJsonModel(rawInput: string): DiagramModel {
   const cleaned = stripDataPrefix(rawInput);
   if (!cleaned) {
@@ -622,8 +644,10 @@ export function importAnyJsonModel(rawInput: string): DiagramModel {
       version: m.version ?? '2.0',
       actors: Array.isArray(m.actors) ? m.actors : [],
       elements: Array.isArray(m.elements) ? m.elements : [],
-      links: Array.isArray(m.links) ? m.links : [],
-      dependencies: Array.isArray(m.dependencies) ? m.dependencies : [],
+      links: Array.isArray(m.links) ? m.links.map(sanitizeColoredEntity) : [],
+      dependencies: Array.isArray(m.dependencies)
+        ? m.dependencies.map(sanitizeColoredEntity)
+        : [],
       metadata: m.metadata ?? {
         author: '',
         description: '',
@@ -723,6 +747,7 @@ export function importAnyJsonModel(rawInput: string): DiagramModel {
     const dDisp = doc.display?.[dep.id];
     const srcActor = elementToActor.get(dep.source);
     const dstActor = elementToActor.get(dep.target);
+    const depColor = normalizeLinkColor(dDisp?.color);
     model.dependencies.push({
       id: dep.id,
       dependerActorId: srcActor ?? dep.source,
@@ -734,6 +759,7 @@ export function importAnyJsonModel(rawInput: string): DiagramModel {
       x: dep.x && dep.x !== 0 ? dep.x : (dDisp?.x ?? dep.x ?? 360),
       y: dep.y && dep.y !== 0 ? dep.y : (dDisp?.y ?? dep.y ?? 200),
       customProperties: normalizeCustomProps(dep.customProperties as Record<string, unknown>),
+      ...(depColor ? { color: depColor } : {}),
     });
   }
 
@@ -741,11 +767,13 @@ export function importAnyJsonModel(rawInput: string): DiagramModel {
     if (pl.type === 'istar.DependencyLink') continue;
     const rawLink = pl as PiStarLink & { name?: string };
     const lk = piStarToLinkKind(pl.type, pl.label ?? rawLink.name);
+    const linkColor = normalizeLinkColor(doc.display?.[pl.id]?.color ?? pl.color);
     const link: Link = {
       id: pl.id,
       sourceId: pl.source,
       targetId: pl.target,
       ...lk,
+      ...(linkColor ? { color: linkColor } : {}),
     };
     model.links.push(link);
   }

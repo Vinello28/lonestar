@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { DiagramModel, Link } from '../../domain/types';
+  import { colorMarkerSlug, normalizeLinkColor } from '../../domain/linkColors';
   import { clipLineToBox, resolveEntityBox } from './geometry';
 
   interface Props {
@@ -70,18 +71,28 @@
     }
   });
 
+  let customColor = $derived(normalizeLinkColor(link.color));
+
   let strokeColor = $derived(
-    selected ? 'var(--accent-primary)' : 'var(--link-stroke)',
+    customColor ?? (selected ? 'var(--accent-primary)' : 'var(--link-stroke)'),
   );
 
   let markerEndUrl = $derived.by(() => {
     switch (link.kind) {
       case 'orRefinement':
-        return selected ? 'url(#marker-or-selected)' : 'url(#marker-or)';
+        return customColor
+          ? `url(#marker-or-${colorMarkerSlug(customColor)})`
+          : selected
+            ? 'url(#marker-or-selected)'
+            : 'url(#marker-or)';
       case 'contribution':
       case 'isA':
       case 'participatesIn':
-        return selected ? 'url(#marker-open-selected)' : 'url(#marker-open)';
+        return customColor
+          ? `url(#marker-open-${colorMarkerSlug(customColor)})`
+          : selected
+            ? 'url(#marker-open-selected)'
+            : 'url(#marker-open)';
       default:
         return undefined;
     }
@@ -113,6 +124,22 @@
       style="cursor: pointer;"
     />
 
+    <!-- Selection halo when a colored link is selected -->
+    {#if selected && customColor}
+      <line
+        class="editor-only"
+        x1={geometry.p1.x}
+        y1={geometry.p1.y}
+        x2={link.kind === 'neededBy' ? geometry.circleCenter.x : geometry.p2.x}
+        y2={link.kind === 'neededBy' ? geometry.circleCenter.y : geometry.p2.y}
+        stroke="var(--accent-primary)"
+        stroke-width="7"
+        stroke-opacity="0.28"
+        stroke-linecap="round"
+        pointer-events="none"
+      />
+    {/if}
+
     <!-- Main iStar 2.0 Edge Line -->
     <line
       x1={geometry.p1.x}
@@ -120,7 +147,7 @@
       x2={link.kind === 'neededBy' ? geometry.circleCenter.x : geometry.p2.x}
       y2={link.kind === 'neededBy' ? geometry.circleCenter.y : geometry.p2.y}
       stroke={strokeColor}
-      stroke-width={selected ? 2.4 : 1.7}
+      stroke-width={selected ? 2.6 : 1.7}
       stroke-dasharray={link.kind === 'qualification' ? '5 4' : undefined}
       marker-end={markerEndUrl}
       pointer-events="none"
@@ -134,7 +161,7 @@
         x2={geometry.t2.x}
         y2={geometry.t2.y}
         stroke={strokeColor}
-        stroke-width={selected ? 2.8 : 2.2}
+        stroke-width={selected ? 3.0 : 2.2}
         stroke-linecap="round"
         pointer-events="none"
       />
@@ -179,8 +206,9 @@
           height="20"
           rx="10"
           fill="var(--link-label-bg)"
-          stroke={selected ? 'var(--accent-primary)' : 'var(--border-strong)'}
-          stroke-width="1.2"
+          stroke={customColor ??
+            (selected ? 'var(--accent-primary)' : 'var(--border-strong)')}
+          stroke-width={customColor || selected ? 1.5 : 1.2}
         />
         <text
           x={geometry.midX}
@@ -188,7 +216,9 @@
           text-anchor="middle"
           font-size="10.5"
           font-weight="600"
-          fill={selected ? 'var(--accent-primary)' : 'var(--text-primary)'}
+          fill={!customColor && selected
+            ? 'var(--accent-primary)'
+            : 'var(--text-primary)'}
         >
           {labelText}
         </text>

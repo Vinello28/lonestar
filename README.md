@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="./public/favicon.svg" alt="LoneStar Cowboy Panda Logo" width="112" height="112" />
+  <img src="./public/logo.jpg" alt="LoneStar Cowboy Panda Logo" width="128" height="128" />
   <h1>LoneStar</h1>
   <p>
     <strong>Native cross-platform iStar 2.0 (i*) requirements modeling studio built with Rust, Tauri v2, and Svelte 5.</strong>

@@ -1,7 +1,7 @@
 use crate::application::{default_element_size, ModelService, PiStarInteropPort};
 use crate::domain::{
-    Actor, ActorKind, ContributionValue, Dependency, DiagramMetadata, DiagramModel, DomainError,
-    ElementKind, IntentionalElement, Link, LinkKind,
+    normalize_hex_color, Actor, ActorKind, ContributionValue, Dependency, DiagramMetadata,
+    DiagramModel, DomainError, ElementKind, IntentionalElement, Link, LinkKind,
 };
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
@@ -92,6 +92,8 @@ pub struct PiStarLink {
     pub label: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -107,6 +109,8 @@ pub struct PiStarDisplayEntry {
     pub width: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub height: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -176,8 +180,15 @@ impl PiStarJsonAdapter {
                 && value.get("tool").is_none();
 
             if is_lonestar_native {
-                serde_json::from_value::<DiagramModel>(value)
-                    .map_err(|e| DomainError::InvalidData(format!("Invalid LoneStar JSON: {e}")))
+                let mut model = serde_json::from_value::<DiagramModel>(value)
+                    .map_err(|e| DomainError::InvalidData(format!("Invalid LoneStar JSON: {e}")))?;
+                for link in &mut model.links {
+                    link.color = link.color.take().as_deref().and_then(normalize_hex_color);
+                }
+                for dep in &mut model.dependencies {
+                    dep.color = dep.color.take().as_deref().and_then(normalize_hex_color);
+                }
+                Ok(model)
             } else {
                 PiStarJsonAdapter.import_pistar_json(cleaned)
             }
@@ -223,6 +234,7 @@ impl PiStarInteropPort for PiStarJsonAdapter {
                     y: None,
                     width: Some(actor.width),
                     height: Some(actor.height),
+                    color: None,
                 },
             );
             pistar_actors.push(PiStarActor {
@@ -253,21 +265,26 @@ impl PiStarInteropPort for PiStarJsonAdapter {
         let dependencies = model
             .dependencies
             .iter()
-            .map(|dep| PiStarDependency {
-                id: dep.id.clone(),
-                text: dep.dependum_name.clone(),
-                kind: element_kind_to_pistar(dep.dependum_kind).to_string(),
-                x: dep.x,
-                y: dep.y,
-                source: dep
-                    .depender_element_id
-                    .clone()
-                    .unwrap_or_else(|| dep.depender_actor_id.clone()),
-                target: dep
-                    .dependee_element_id
-                    .clone()
-                    .unwrap_or_else(|| dep.dependee_actor_id.clone()),
-                custom_properties: dep.custom_properties.clone(),
+            .map(|dep| {
+                if let Some(hex) = dep.color.as_deref().and_then(normalize_hex_color) {
+                    display.entry(dep.id.clone()).or_default().color = Some(hex);
+                }
+                PiStarDependency {
+                    id: dep.id.clone(),
+                    text: dep.dependum_name.clone(),
+                    kind: element_kind_to_pistar(dep.dependum_kind).to_string(),
+                    x: dep.x,
+                    y: dep.y,
+                    source: dep
+                        .depender_element_id
+                        .clone()
+                        .unwrap_or_else(|| dep.depender_actor_id.clone()),
+                    target: dep
+                        .dependee_element_id
+                        .clone()
+                        .unwrap_or_else(|| dep.dependee_actor_id.clone()),
+                    custom_properties: dep.custom_properties.clone(),
+                }
             })
             .collect();
 
@@ -275,6 +292,9 @@ impl PiStarInteropPort for PiStarJsonAdapter {
             .links
             .iter()
             .map(|link| {
+                if let Some(hex) = link.color.as_deref().and_then(normalize_hex_color) {
+                    display.entry(link.id.clone()).or_default().color = Some(hex);
+                }
                 let (kind_str, label) = link_kind_to_pistar(link.link_kind);
                 PiStarLink {
                     id: link.id.clone(),
@@ -283,6 +303,7 @@ impl PiStarInteropPort for PiStarJsonAdapter {
                     target: link.target_id.clone(),
                     label,
                     name: None,
+                    color: None,
                 }
             })
             .collect();
@@ -458,6 +479,9 @@ impl PiStarInteropPort for PiStarJsonAdapter {
                 x: dx,
                 y: dy,
                 custom_properties: dep.custom_properties,
+                color: dep_disp
+                    .and_then(|d| d.color.as_deref())
+                    .and_then(normalize_hex_color),
             });
         }
 
@@ -468,11 +492,18 @@ impl PiStarInteropPort for PiStarJsonAdapter {
             }
             let contrib_label = link.label.as_deref().or(link.name.as_deref());
             let link_kind = pistar_to_link_kind(&link.kind, contrib_label)?;
+            let color = doc
+                .display
+                .get(&link.id)
+                .and_then(|d| d.color.as_deref())
+                .or(link.color.as_deref())
+                .and_then(normalize_hex_color);
             model.links.push(Link {
                 id: link.id,
                 source_id: link.source,
                 target_id: link.target,
                 link_kind,
+                color,
             });
         }
 
@@ -582,6 +613,7 @@ fn import_textual_istar_txt(raw: &str) -> Result<DiagramModel, DomainError> {
                         x: 0.0,
                         y: 0.0,
                         custom_properties: BTreeMap::new(),
+                        color: None,
                     });
                 }
             }
@@ -598,6 +630,7 @@ fn import_textual_istar_txt(raw: &str) -> Result<DiagramModel, DomainError> {
                     source_id,
                     target_id,
                     link_kind: kind,
+                    color: None,
                 });
             }
         }

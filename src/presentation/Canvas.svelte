@@ -5,6 +5,7 @@
     findActorAtPoint,
     resolveDragConnection,
   } from '../domain/istarRules';
+  import { colorMarkerSlug, normalizeLinkColor } from '../domain/linkColors';
   import type {
     Actor,
     ActorKind,
@@ -611,6 +612,15 @@
       (l) => !hiddenElementIds.has(l.sourceId) && !hiddenElementIds.has(l.targetId),
     );
   });
+
+  let customLinkColors = $derived.by(() => {
+    const seen = new Set<string>();
+    for (const l of visibleLinks) {
+      const hex = normalizeLinkColor(l.color);
+      if (hex) seen.add(hex);
+    }
+    return Array.from(seen);
+  });
 </script>
 
 <svelte:window
@@ -713,6 +723,40 @@
           stroke-linejoin="round"
         />
       </marker>
+
+      <!-- Per-Color Arrowheads for Colored Links -->
+      {#each customLinkColors as hex (hex)}
+        {@const slug = colorMarkerSlug(hex)}
+        <marker
+          id={`marker-or-${slug}`}
+          viewBox="0 0 12 12"
+          refX="10"
+          refY="6"
+          markerWidth="9"
+          markerHeight="9"
+          orient="auto-start-reverse"
+        >
+          <path d="M 1 1.5 L 11 6 L 1 10.5 Z" fill={hex} />
+        </marker>
+        <marker
+          id={`marker-open-${slug}`}
+          viewBox="0 0 12 12"
+          refX="10"
+          refY="6"
+          markerWidth="9"
+          markerHeight="9"
+          orient="auto-start-reverse"
+        >
+          <path
+            d="M 2 2 L 10 6 L 2 10"
+            fill="none"
+            stroke={hex}
+            stroke-width="1.8"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+        </marker>
+      {/each}
     </defs>
 
     <!-- Background Drafting Grid (excluded from exports via editor-only) -->

@@ -1,7 +1,7 @@
 use crate::domain::{
-    validate_model, validate_proposed_dependency, validate_proposed_link, Actor, ActorKind,
-    Dependency, DiagramModel, DomainError, ElementKind, IntentionalElement, Link, LinkKind,
-    ValidationIssue, ValidationSeverity,
+    normalize_hex_color, validate_model, validate_proposed_dependency, validate_proposed_link,
+    Actor, ActorKind, Dependency, DiagramModel, DomainError, ElementKind, IntentionalElement, Link,
+    LinkKind, MetamodelError, ValidationIssue, ValidationSeverity,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -89,6 +89,7 @@ impl ModelService {
             source_id,
             target_id,
             link_kind,
+            color: None,
         };
         model.links.push(link.clone());
         Ok(link)
@@ -101,6 +102,37 @@ impl ModelService {
         validate_proposed_dependency(model, &dep)?;
         model.dependencies.push(dep.clone());
         Ok(dep)
+    }
+
+    pub fn set_link_color(
+        model: &mut DiagramModel,
+        link_id: &str,
+        color: Option<&str>,
+    ) -> Result<(), DomainError> {
+        let resolved = resolve_optional_hex_color(color)?;
+        let link = model
+            .find_link_mut(link_id)
+            .ok_or_else(|| MetamodelError::EntityNotFound {
+                id: link_id.to_string(),
+            })?;
+        link.color = resolved;
+        Ok(())
+    }
+
+    pub fn set_dependency_color(
+        model: &mut DiagramModel,
+        dep_id: &str,
+        color: Option<&str>,
+    ) -> Result<(), DomainError> {
+        let resolved = resolve_optional_hex_color(color)?;
+        let dep =
+            model
+                .find_dependency_mut(dep_id)
+                .ok_or_else(|| MetamodelError::EntityNotFound {
+                    id: dep_id.to_string(),
+                })?;
+        dep.color = resolved;
+        Ok(())
     }
 
     pub fn remove_actor(model: &mut DiagramModel, actor_id: &str) {
@@ -258,6 +290,18 @@ impl ModelService {
                 dep.y = (sy + ey) * 0.5 - 22.0;
             }
         }
+    }
+}
+
+fn resolve_optional_hex_color(color: Option<&str>) -> Result<Option<String>, DomainError> {
+    match color {
+        None => Ok(None),
+        Some(raw) if raw.trim().is_empty() => Ok(None),
+        Some(raw) => normalize_hex_color(raw).map(Some).ok_or_else(|| {
+            DomainError::InvalidData(format!(
+                "Invalid hex color '{raw}'. Expected #rgb or #rrggbb."
+            ))
+        }),
     }
 }
 

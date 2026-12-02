@@ -242,6 +242,7 @@ pub fn travel_reimbursement_template() -> DiagramModel {
             x: 500.0,
             y: 185.0,
             custom_properties: BTreeMap::new(),
+            color: None,
         },
     );
 
@@ -258,6 +259,7 @@ pub fn travel_reimbursement_template() -> DiagramModel {
             x: 500.0,
             y: 445.0,
             custom_properties: BTreeMap::new(),
+            color: None,
         },
     );
 
@@ -409,6 +411,7 @@ pub fn telemedicine_template() -> DiagramModel {
             x: 455.0,
             y: 190.0,
             custom_properties: BTreeMap::new(),
+            color: None,
         },
     );
     let _ = ModelService::add_dependency(
@@ -424,6 +427,7 @@ pub fn telemedicine_template() -> DiagramModel {
             x: 840.0,
             y: 430.0,
             custom_properties: BTreeMap::new(),
+            color: None,
         },
     );
 

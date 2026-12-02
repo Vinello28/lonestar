@@ -2,6 +2,7 @@
   import { modelStore } from '../application/modelStore.svelte';
   import { uiStore } from '../application/uiStore.svelte';
   import { formatLinkLabel } from '../domain/istarRules';
+  import { LINK_COLOR_PRESETS, normalizeLinkColor } from '../domain/linkColors';
   import type {
     ActorKind,
     ContributionValue,
@@ -56,11 +57,13 @@
 
   let newPropKey = $state('');
   let newPropVal = $state('');
+  let colorDragSnapshotTaken = $state(false);
 
   $effect(() => {
     void uiStore.selection;
     newPropKey = '';
     newPropVal = '';
+    colorDragSnapshotTaken = false;
   });
 
   function resolveName(id: string): string {
@@ -238,6 +241,90 @@
           Add
         </button>
       </div>
+    </div>
+  {/snippet}
+
+  {#snippet linkColorPicker(
+    currentColor: string | null | undefined,
+    onApply: (color: string | null, recordHistory: boolean) => void,
+  )}
+    {@const normalizedCurrent = normalizeLinkColor(currentColor)}
+    <div class="field">
+      <div class="color-field-head">
+        <span>Link Color</span>
+        <div class="color-meta-actions">
+          <span class="color-readout">{normalizedCurrent ?? 'Default'}</span>
+          {#if normalizedCurrent}
+            <button
+              type="button"
+              class="color-reset-btn"
+              onclick={() => onApply(null, true)}
+            >
+              Reset
+            </button>
+          {/if}
+        </div>
+      </div>
+
+      <div class="swatch-grid" role="group" aria-label="Preset link colors">
+        <button
+          type="button"
+          class="color-swatch swatch-default"
+          class:active={!normalizedCurrent}
+          title="Default theme color"
+          aria-label="Default theme color"
+          aria-pressed={!normalizedCurrent}
+          onclick={() => onApply(null, true)}
+        >
+          <span class="swatch-visual swatch-visual-default" aria-hidden="true">
+            {normalizedCurrent ? '⊘' : '✓'}
+          </span>
+        </button>
+
+        {#each LINK_COLOR_PRESETS as preset (preset.id)}
+          {@const isActive = normalizedCurrent === preset.hex}
+          <button
+            type="button"
+            class="color-swatch"
+            class:active={isActive}
+            title={`${preset.label} (${preset.hex})`}
+            aria-label={`${preset.label} (${preset.hex})`}
+            aria-pressed={isActive}
+            onclick={() => onApply(preset.hex, true)}
+          >
+            <span
+              class="swatch-visual"
+              style={`background-color:${preset.hex};`}
+              aria-hidden="true"
+            >
+              {#if isActive}✓{/if}
+            </span>
+          </button>
+        {/each}
+      </div>
+
+      <label class="custom-color-row">
+        <input
+          type="color"
+          class="color-native-input"
+          aria-label="Custom link color"
+          value={normalizedCurrent ?? '#b86114'}
+          oninput={(e) => {
+            const val = (e.currentTarget as HTMLInputElement).value;
+            onApply(val, !colorDragSnapshotTaken);
+            colorDragSnapshotTaken = true;
+          }}
+          onchange={(e) => {
+            const val = (e.currentTarget as HTMLInputElement).value;
+            if (!colorDragSnapshotTaken) {
+              onApply(val, true);
+            }
+            colorDragSnapshotTaken = false;
+          }}
+        />
+        <span class="custom-color-label">Custom color</span>
+        <code class="custom-color-hex">{normalizedCurrent ?? 'Theme'}</code>
+      </label>
     </div>
   {/snippet}
 
@@ -447,6 +534,11 @@
       </div>
     {/if}
 
+    {@render linkColorPicker(selectedLink.color, (color, recordHistory) => {
+      const err = modelStore.updateLinkColor(selectedLink!.id, color, recordHistory);
+      if (err) uiStore.notify(err, 'error');
+    })}
+
     <button
       type="button"
       class="danger-btn"
@@ -542,6 +634,11 @@
     </label>
 
     {@render customPropsEditor(selectedDep.customProperties)}
+
+    {@render linkColorPicker(selectedDep.color, (color, recordHistory) => {
+      const err = modelStore.updateDependencyColor(selectedDep!.id, color, recordHistory);
+      if (err) uiStore.notify(err, 'error');
+    })}
 
     <button
       type="button"
@@ -924,5 +1021,133 @@
   .prop-add-btn:disabled {
     opacity: 0.5;
     cursor: default;
+  }
+
+  .color-field-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .color-field-head > span {
+    font-size: 10.5px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--text-secondary);
+  }
+
+  .color-meta-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .color-readout {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 10.5px;
+    color: var(--text-secondary);
+  }
+
+  .color-reset-btn {
+    padding: 2px 6px;
+    border-radius: 5px;
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-elevated);
+    color: var(--text-secondary);
+    font-size: 10.5px;
+    font-weight: 600;
+  }
+
+  .color-reset-btn:hover {
+    border-color: var(--accent-primary);
+    color: var(--accent-primary);
+  }
+
+  .swatch-grid {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 6px;
+  }
+
+  .color-swatch {
+    height: 28px;
+    padding: 2px;
+    border-radius: 8px;
+    border: 1.5px solid var(--border-subtle);
+    background: var(--bg-elevated);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .color-swatch:hover {
+    border-color: var(--border-strong);
+  }
+
+  .color-swatch.active {
+    border-color: var(--text-primary);
+    box-shadow: 0 0 0 1px var(--text-primary);
+  }
+
+  .swatch-visual {
+    width: 100%;
+    height: 100%;
+    border-radius: 5px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 11px;
+    font-weight: 800;
+    color: #fffaf3;
+    text-shadow: 0 1px 2px rgba(20, 18, 15, 0.7);
+    forced-color-adjust: none;
+  }
+
+  .swatch-visual-default {
+    background: var(--bg-surface);
+    border: 1px dashed var(--border-strong);
+    color: var(--text-primary);
+    text-shadow: none;
+    forced-color-adjust: auto;
+  }
+
+  .custom-color-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 5px 8px;
+    border-radius: 8px;
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-elevated);
+    cursor: pointer;
+  }
+
+  .custom-color-row:hover {
+    border-color: var(--border-strong);
+  }
+
+  .color-native-input {
+    width: 28px;
+    height: 22px;
+    padding: 0 !important;
+    border: none !important;
+    background: transparent !important;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+
+  .custom-color-label {
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--text-primary);
+    flex: 1;
+  }
+
+  .custom-color-hex {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 10.5px;
+    color: var(--text-secondary);
   }
 </style>

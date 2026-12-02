@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { Dependency, DiagramModel } from '../../domain/types';
+  import { normalizeLinkColor } from '../../domain/linkColors';
   import ElementShapeSvg from './ElementShapeSvg.svelte';
   import { clipLineToBox, getDependencyBox, resolveEntityBox } from './geometry';
 
@@ -50,8 +51,10 @@
     };
   });
 
+  let customColor = $derived(normalizeLinkColor(dependency.color));
+
   let strokeColor = $derived(
-    selected ? 'var(--accent-primary)' : 'var(--link-stroke)',
+    customColor ?? (selected ? 'var(--accent-primary)' : 'var(--link-stroke)'),
   );
 </script>
 
@@ -88,6 +91,34 @@
       }}
       style="cursor: pointer;"
     />
+
+    <!-- Selection halo when a colored dependency is selected -->
+    {#if selected && customColor}
+      <line
+        class="editor-only"
+        x1={segments.s1Start.x}
+        y1={segments.s1Start.y}
+        x2={segments.s1End.x}
+        y2={segments.s1End.y}
+        stroke="var(--accent-primary)"
+        stroke-width="7"
+        stroke-opacity="0.28"
+        stroke-linecap="round"
+        pointer-events="none"
+      />
+      <line
+        class="editor-only"
+        x1={segments.s2Start.x}
+        y1={segments.s2Start.y}
+        x2={segments.s2End.x}
+        y2={segments.s2End.y}
+        stroke="var(--accent-primary)"
+        stroke-width="7"
+        stroke-opacity="0.28"
+        stroke-linecap="round"
+        pointer-events="none"
+      />
+    {/if}
 
     <!-- Depender -> Dependum -->
     <line
