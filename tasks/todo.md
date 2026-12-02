@@ -203,3 +203,14 @@
   - Per-color SVG `<marker>` definitions in `Canvas.svelte` + concrete hex paints on `LinkEdge.svelte` / `DependencyNode.svelte` work seamlessly with `exportService.ts` SVG/PNG exports, while `.editor-only` selection halos keep colored links visibly selected without polluting exports.
   - Replaced the vector Cowboy Panda icon across UI, favicons, docs, README, and all Tauri desktop bundles (`src-tauri/icons/*`) with assets generated from `public/logo.jpg`.
   - Verified: `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` (`lonestar_lib`: 2 passed, 1 ignored; `istar_metamodel_tests`: 20 passed), `npm run check`, `npm test` (44 passed), and `npm run build`.
+
+## Phase 20: Single-Writer Tauri Updater Manifest (`latest.json`) Release Pipeline
+- [x] Create `.github/scripts/generate-latest-json.mjs` (draft release creation/reuse, permanent `/releases/download/{tag}/{asset}` URL builder, `.sig` downloader, `latest.json` single upload, and draft publish)
+- [x] Refactor `.github/workflows/release.yml` into 3 jobs (`create-release` → 4-way parallel `publish-tauri` with `includeUpdaterJson: false` and `releaseId` → single `publish-release` generating `latest.json`), add tag concurrency, and upgrade `checkout`/`setup-node` to `@v7`
+- [x] Add unit and workflow invariant tests in `tests/release-updater-json.test.ts`
+- [x] Capture invariant #9 in `tasks/lessons.md`
+- [x] Verify with `npm run check`, `npm test`, YAML syntax validation, and `--dry-run` against live `v1.7.1` release
+- Review:
+  - Root cause (GitHub Actions run `46906008415` on `v1.7.1`): all 4 matrix jobs (`ubuntu-22.04`, `macos-latest` x2, `windows-latest`) ran `tauri-apps/tauri-action@v0` with `includeUpdaterJson: true` in parallel; after `macos-x86_64` created `latest.json`, `windows-latest`, `macos-aarch64`, and `ubuntu-22.04` finished within ~1s and collided on `latest.json`'s asset ID (`404 Not Found` on `update-a-release-asset` / `delete-a-release-asset`), leaving `v1.7.1` published with all 14 binary/`.sig` assets but without `latest.json`.
+  - Fix: `.github/workflows/release.yml` now runs `create-release` (single draft release) → 4-way `publish-tauri` (`releaseId` + `includeUpdaterJson: false`) → `publish-release` (single job running `.github/scripts/generate-latest-json.mjs` to aggregate `.sig` assets into `latest.json` once and publish the release), with tag-level `concurrency` (`cancel-in-progress: false`) and `@v7` checkout/setup-node actions.
+  - Verified: `npm run check` (`tsc --noEmit`, 0 errors), `npm test` (48 passed: 44 in `tests/lonestar.test.ts`, 4 in `tests/release-updater-json.test.ts`), Ruby `YAML.load_file` (`YAML OK`), and live read-only `--dry-run` against `v1.7.1` producing all 10 platform entries matching `v1.7.0`.

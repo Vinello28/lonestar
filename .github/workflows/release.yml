@@ -9,30 +9,64 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
+  create-release:
+    name: Create Draft Release
+    runs-on: ubuntu-latest
+    outputs:
+      release_id: ${{ steps.create.outputs.release_id }}
+      tag_name: ${{ steps.create.outputs.tag_name }}
+      version: ${{ steps.create.outputs.version }}
+      has_signing_key: ${{ steps.create.outputs.has_signing_key }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - name: Create or reuse draft release
+        id: create
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          RELEASE_BODY: 'Cross-platform release of LoneStar — Native iStar 2.0 (i*) Modeling Studio built with Rust (Tauri v2) & Svelte 5.'
+        run: node .github/scripts/generate-latest-json.mjs --mode create-release
+
   publish-tauri:
-    name: Build & Release (${{ matrix.platform }})
+    name: Build & Upload (${{ matrix.label }})
+    needs: create-release
     strategy:
       fail-fast: false
       matrix:
         include:
-          - platform: ubuntu-22.04
+          - label: ubuntu-22.04
+            platform: ubuntu-22.04
             args: ''
-          - platform: macos-latest
+          - label: macos-aarch64
+            platform: macos-latest
             args: '--target aarch64-apple-darwin'
-          - platform: macos-latest
+          - label: macos-x86_64
+            platform: macos-latest
             args: '--target x86_64-apple-darwin'
-          - platform: windows-latest
+          - label: windows-x64
+            platform: windows-latest
             args: ''
 
     runs-on: ${{ matrix.platform }}
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -56,36 +90,32 @@ jobs:
         run: npm ci
 
       - name: Prepare release version and updater signing config
-        id: prepare_release
         env:
+          RELEASE_VERSION: ${{ needs.create-release.outputs.version }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
         run: |
           node -e '
             const fs = require("fs");
-            const ref = process.env.GITHUB_REF || "";
-            const refName = process.env.GITHUB_REF_NAME || "";
-            if (ref.startsWith("refs/tags/v")) {
-              const version = refName.replace(/^v/i, "");
-              if (version) {
-                for (const file of ["package.json", "src-tauri/tauri.conf.json"]) {
-                  const json = JSON.parse(fs.readFileSync(file, "utf8"));
-                  json.version = version;
-                  fs.writeFileSync(file, JSON.stringify(json, null, 2) + "\n");
-                }
-                const cargo = fs.readFileSync("Cargo.toml", "utf8").replace(
-                  /^(\[workspace\.package\][\s\S]*?^\s*version\s*=\s*")[^"]*(")/m,
-                  `$1${version}$2`
-                );
-                fs.writeFileSync("Cargo.toml", cargo);
-                const tauriCargo = fs.readFileSync("src-tauri/Cargo.toml", "utf8");
-                if (/^version\s*=\s*"/m.test(tauriCargo)) {
-                  fs.writeFileSync(
-                    "src-tauri/Cargo.toml",
-                    tauriCargo.replace(/^(version\s*=\s*")[^"]*(")/m, `$1${version}$2`)
-                  );
-                }
-                console.log(`Synced project version to ${version}`);
+            const version = (process.env.RELEASE_VERSION || "").trim();
+            if (version) {
+              for (const file of ["package.json", "src-tauri/tauri.conf.json"]) {
+                const json = JSON.parse(fs.readFileSync(file, "utf8"));
+                json.version = version;
+                fs.writeFileSync(file, JSON.stringify(json, null, 2) + "\n");
               }
+              const cargo = fs.readFileSync("Cargo.toml", "utf8").replace(
+                /^(\[workspace\.package\][\s\S]*?^\s*version\s*=\s*")[^"]*(")/m,
+                `$1${version}$2`
+              );
+              fs.writeFileSync("Cargo.toml", cargo);
+              const tauriCargo = fs.readFileSync("src-tauri/Cargo.toml", "utf8");
+              if (/^version\s*=\s*"/m.test(tauriCargo)) {
+                fs.writeFileSync(
+                  "src-tauri/Cargo.toml",
+                  tauriCargo.replace(/^(version\s*=\s*")[^"]*(")/m, `$1${version}$2`)
+                );
+              }
+              console.log(`Synced project version to ${version}`);
             }
             const hasSigningKey = Boolean((process.env.TAURI_SIGNING_PRIVATE_KEY || "").trim());
             if (!hasSigningKey) {
@@ -99,22 +129,42 @@ jobs:
             } else {
               console.log("TAURI_SIGNING_PRIVATE_KEY detected: updater signing enabled.");
             }
-            if (process.env.GITHUB_OUTPUT) {
-              fs.appendFileSync(process.env.GITHUB_OUTPUT, `has_signing_key=${hasSigningKey}\n`);
-            }
           '
 
-      - name: Build and publish Tauri release artifacts
+      - name: Build and upload Tauri release artifacts
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
-          tagName: v__VERSION__
-          releaseName: 'LoneStar v__VERSION__'
-          releaseBody: 'Cross-platform release of LoneStar — Native iStar 2.0 (i*) Modeling Studio built with Rust (Tauri v2) & Svelte 5.'
-          releaseDraft: false
-          prerelease: false
-          includeUpdaterJson: ${{ steps.prepare_release.outputs.has_signing_key == 'true' }}
+          releaseId: ${{ needs.create-release.outputs.release_id }}
+          includeUpdaterJson: false
+          retryAttempts: 3
           args: ${{ matrix.args }}
+
+  publish-release:
+    name: Generate latest.json & Publish Release
+    needs: [create-release, publish-tauri]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - name: Generate latest.json and publish release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_ID: ${{ needs.create-release.outputs.release_id }}
+          TAG_NAME: ${{ needs.create-release.outputs.tag_name }}
+          VERSION: ${{ needs.create-release.outputs.version }}
+          HAS_SIGNING_KEY: ${{ needs.create-release.outputs.has_signing_key }}
+          RELEASE_BODY: 'Cross-platform release of LoneStar — Native iStar 2.0 (i*) Modeling Studio built with Rust (Tauri v2) & Svelte 5.'
+        run: >
+          node .github/scripts/generate-latest-json.mjs
+          --mode publish-release
+          --expect-platforms darwin-aarch64,darwin-x86_64,linux-x86_64,windows-x86_64
