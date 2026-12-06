@@ -26,6 +26,10 @@ import {
   importAnyJsonModel,
   isLoneStarJsonDocument,
 } from '../src/infrastructure/pistarCodec';
+import {
+  focusOnMount,
+  inlineRenameResult,
+} from '../src/presentation/inlineRename';
 import { compareSemver } from '../src/application/updateStore.svelte';
 import {
   AGENT_PRESET_DEFAULTS,
@@ -1472,5 +1476,32 @@ describe('Link coloring & Cowboy Panda logo', () => {
     expect(existsSync(resolve(process.cwd(), 'docs/favicon.png'))).toBe(true);
     expect(existsSync(resolve(process.cwd(), 'docs/logo.png'))).toBe(true);
     expect(existsSync(resolve(process.cwd(), 'src-tauri/icons/icon.png'))).toBe(true);
+  });
+});
+
+describe('Inline rename stays in sync with the Inspector', () => {
+  it('only produces a name when the user actually typed a different, non-empty one', () => {
+    expect(inlineRenameResult('Student', 'Student')).toBeNull();
+    expect(inlineRenameResult('Student', '  Student  ')).toBeNull();
+    expect(inlineRenameResult('Student', '')).toBeNull();
+    expect(inlineRenameResult('Student', '   ')).toBeNull();
+    expect(inlineRenameResult('Student', '  Pupil ')).toBe('Pupil');
+  });
+
+  it('focuses the input itself instead of relying on Svelte autofocus', () => {
+    const node = { focus: vi.fn() } as unknown as HTMLElement;
+    focusOnMount(node);
+    expect(node.focus).toHaveBeenCalledTimes(1);
+  });
+
+  it('wires the inline editor through both helpers and no longer uses autofocus', () => {
+    const canvas = readFileSync(
+      resolve(process.cwd(), 'src/presentation/Canvas.svelte'),
+      'utf8',
+    );
+    // Svelte 5 `autofocus` is a no-op when the node's <g tabindex="0"> already holds focus.
+    expect(canvas).not.toContain('autofocus');
+    expect(canvas).toContain('use:focusOnMount');
+    expect(canvas).toContain('inlineRenameResult(editing.original, editing.value)');
   });
 });

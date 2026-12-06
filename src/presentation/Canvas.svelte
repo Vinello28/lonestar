@@ -17,6 +17,7 @@
   } from '../domain/types';
   import { backendAdapter } from '../infrastructure/backendAdapter';
   import { computeDiagramBounds } from '../infrastructure/exportService';
+  import { focusOnMount, inlineRenameResult } from './inlineRename';
   import ActorNode from './shapes/ActorNode.svelte';
   import DependencyNode from './shapes/DependencyNode.svelte';
   import ElementNode from './shapes/ElementNode.svelte';
@@ -95,6 +96,8 @@
   let editing = $state<{
     kind: 'actor' | 'element' | 'dependency';
     id: string;
+    /** Name when the editor opened; the commit writes only if `value` differs from it. */
+    original: string;
     value: string;
     screenX: number;
     screenY: number;
@@ -462,6 +465,7 @@
     editing = {
       kind,
       id,
+      original: currentName,
       value: currentName,
       screenX: rect.left + uiStore.panX + wx * uiStore.zoom,
       screenY: rect.top + uiStore.panY + wy * uiStore.zoom,
@@ -471,14 +475,14 @@
 
   function commitEdit() {
     if (!editing) return;
-    const trimmed = editing.value.trim();
-    if (trimmed) {
+    const name = inlineRenameResult(editing.original, editing.value);
+    if (name !== null) {
       if (editing.kind === 'actor') {
-        modelStore.updateActor(editing.id, { name: trimmed });
+        modelStore.updateActor(editing.id, { name });
       } else if (editing.kind === 'element') {
-        modelStore.updateElement(editing.id, { name: trimmed });
+        modelStore.updateElement(editing.id, { name });
       } else {
-        modelStore.updateDependency(editing.id, { dependumName: trimmed });
+        modelStore.updateDependency(editing.id, { dependumName: name });
       }
     }
     editing = null;
@@ -920,13 +924,12 @@
 
   <!-- Floating Inline Label Input -->
   {#if editing}
-    <!-- svelte-ignore a11y_autofocus -->
     <input
       class="inline-rename-input"
       type="text"
       bind:value={editing.value}
       style={`left:${editing.screenX}px; top:${editing.screenY}px; width:${editing.width}px;`}
-      autofocus
+      use:focusOnMount
       onblur={commitEdit}
       onkeydown={(e) => {
         if (e.key === 'Enter') commitEdit();
