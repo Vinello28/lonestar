@@ -1,7 +1,8 @@
 use crate::domain::{
-    normalize_hex_color, validate_model, validate_proposed_dependency, validate_proposed_link,
-    Actor, ActorKind, Dependency, DiagramModel, DomainError, ElementKind, IntentionalElement, Link,
-    LinkKind, MetamodelError, ValidationIssue, ValidationSeverity,
+    actor_badge_radius, auto_element_size, element_size_profile, normalize_hex_color,
+    validate_model, validate_proposed_dependency, validate_proposed_link, Actor, ActorKind,
+    Dependency, DiagramModel, DomainError, ElementKind, IntentionalElement, Link, LinkKind,
+    MetamodelError, ValidationIssue, ValidationSeverity,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -57,10 +58,11 @@ impl ModelService {
         x: f64,
         y: f64,
     ) -> IntentionalElement {
-        let (width, height) = default_element_size(kind);
+        let name = name.into();
+        let (width, height) = auto_element_size(kind, &name);
         let el = IntentionalElement {
             id: id.into(),
-            name: name.into(),
+            name,
             kind,
             actor_id,
             x,
@@ -210,51 +212,117 @@ impl ModelService {
 
     /// Cleanly organizes actors into a balanced grid and arranges internal SR elements inside each actor boundary.
     pub fn auto_layout(model: &mut DiagramModel) {
+        for el in &mut model.elements {
+            let (auto_w, auto_h) = auto_element_size(el.kind, &el.name);
+            el.width = el.width.max(auto_w);
+            el.height = el.height.max(auto_h);
+        }
+
         if model.actors.is_empty() {
             return;
         }
-        let cols = ((model.actors.len() as f64).sqrt().ceil() as usize).max(1);
-        let col_gap = 420.0;
-        let row_gap = 380.0;
+
+        let actor_count = model.actors.len();
+        let cols = ((actor_count as f64).sqrt().ceil() as usize).max(1);
+        let rows = actor_count.div_ceil(cols);
         let margin_x = 100.0;
         let margin_y = 100.0;
 
-        for (idx, actor) in model.actors.iter_mut().enumerate() {
-            let col = idx % cols;
-            let row = idx / cols;
-            let new_x = margin_x + (col as f64) * col_gap;
-            let new_y = margin_y + (row as f64) * row_gap;
-            actor.x = new_x;
-            actor.y = new_y;
+        struct ActorLayoutPlan {
+            inner_indices: Vec<usize>,
+            inner_cols: usize,
+            top_pad: f64,
+            cell_w: f64,
+            cell_h: f64,
+        }
 
-            let actor_id = actor.id.clone();
-            let mut inner_indices: Vec<usize> = model
+        let mut plans = Vec::with_capacity(actor_count);
+        let mut col_widths = vec![0.0_f64; cols];
+        let mut row_heights = vec![0.0_f64; rows];
+
+        for (idx, actor) in model.actors.iter_mut().enumerate() {
+            let badge_r = actor_badge_radius(&actor.name, actor.kind, false);
+            let top_pad = (badge_r + 32.0).max(72.0);
+            let inner_indices: Vec<usize> = model
                 .elements
                 .iter()
                 .enumerate()
-                .filter(|(_, e)| e.actor_id.as_deref() == Some(actor_id.as_str()))
+                .filter(|(_, e)| e.actor_id.as_deref() == Some(actor.id.as_str()))
                 .map(|(i, _)| i)
                 .collect();
 
-            if inner_indices.is_empty() {
+            let (max_el_w, max_el_h) =
+                inner_indices
+                    .iter()
+                    .fold((0.0_f64, 0.0_f64), |(mw, mh), &i| {
+                        let el = &model.elements[i];
+                        (mw.max(el.width), mh.max(el.height))
+                    });
+
+            let inner_cols = if inner_indices.is_empty() {
+                0
+            } else {
+                ((inner_indices.len() as f64).sqrt().ceil() as usize).max(1)
+            };
+            let inner_rows = if inner_cols == 0 {
+                0
+            } else {
+                inner_indices.len().div_ceil(inner_cols)
+            };
+
+            let cell_w = (max_el_w + 24.0).max(150.0);
+            let cell_h = (max_el_h + 26.0).max(84.0);
+            actor.width = (inner_cols as f64 * cell_w + 60.0)
+                .max(280.0)
+                .max(badge_r * 2.0 + 40.0);
+            actor.height = (inner_rows as f64 * cell_h + top_pad + 28.0)
+                .max(240.0)
+                .max(badge_r + 90.0);
+
+            let col = idx % cols;
+            let row = idx / cols;
+            col_widths[col] = col_widths[col].max(actor.width);
+            row_heights[row] = row_heights[row].max(actor.height);
+
+            plans.push(ActorLayoutPlan {
+                inner_indices,
+                inner_cols,
+                top_pad,
+                cell_w,
+                cell_h,
+            });
+        }
+
+        let mut col_x = vec![margin_x; cols];
+        for c in 1..cols {
+            let stride = (col_widths[c - 1] + 120.0).max(420.0);
+            col_x[c] = col_x[c - 1] + stride;
+        }
+        let mut row_y = vec![margin_y; rows];
+        for r in 1..rows {
+            let stride = (row_heights[r - 1] + 120.0).max(380.0);
+            row_y[r] = row_y[r - 1] + stride;
+        }
+
+        for (idx, (actor, plan)) in model.actors.iter_mut().zip(plans).enumerate() {
+            let col = idx % cols;
+            let row = idx / cols;
+            actor.x = col_x[col];
+            actor.y = row_y[row];
+
+            if plan.inner_cols == 0 {
                 continue;
             }
 
-            let inner_cols = ((inner_indices.len() as f64).sqrt().ceil() as usize).max(1);
-            let inner_rows = inner_indices.len().div_ceil(inner_cols);
-            let cell_w = 150.0;
-            let cell_h = 84.0;
-            let required_w = (inner_cols as f64 * cell_w + 80.0).max(280.0);
-            let required_h = (inner_rows as f64 * cell_h + 95.0).max(240.0);
-            actor.width = required_w;
-            actor.height = required_h;
-
-            for (inner_pos, el_idx) in inner_indices.drain(..).enumerate() {
-                let ic = inner_pos % inner_cols;
-                let ir = inner_pos / inner_cols;
+            for (inner_pos, el_idx) in plan.inner_indices.into_iter().enumerate() {
+                let ic = inner_pos % plan.inner_cols;
+                let ir = inner_pos / plan.inner_cols;
                 let el = &mut model.elements[el_idx];
-                el.x = new_x + 40.0 + (ic as f64) * cell_w;
-                el.y = new_y + 72.0 + (ir as f64) * cell_h;
+                el.x = actor.x + 30.0 + ic as f64 * plan.cell_w + (plan.cell_w - el.width) * 0.5;
+                el.y = actor.y
+                    + plan.top_pad
+                    + ir as f64 * plan.cell_h
+                    + (plan.cell_h - el.height) * 0.5;
             }
         }
 
@@ -286,8 +354,9 @@ impl ModelService {
                 });
 
             if let (Some((sx, sy)), Some((ex, ey))) = (start_pt, end_pt) {
-                dep.x = (sx + ex) * 0.5 - 55.0;
-                dep.y = (sy + ey) * 0.5 - 22.0;
+                let (dep_w, dep_h) = auto_element_size(dep.dependum_kind, &dep.dependum_name);
+                dep.x = (sx + ex) * 0.5 - dep_w * 0.5;
+                dep.y = (sy + ey) * 0.5 - dep_h * 0.5;
             }
         }
     }
@@ -306,10 +375,6 @@ fn resolve_optional_hex_color(color: Option<&str>) -> Result<Option<String>, Dom
 }
 
 pub fn default_element_size(kind: ElementKind) -> (f64, f64) {
-    match kind {
-        ElementKind::Goal => (124.0, 50.0),
-        ElementKind::Quality => (128.0, 56.0),
-        ElementKind::Task => (130.0, 52.0),
-        ElementKind::Resource => (122.0, 48.0),
-    }
+    let profile = element_size_profile(kind);
+    (profile.min_width, profile.min_height)
 }

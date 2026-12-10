@@ -1,5 +1,9 @@
-import { defaultElementSize } from '../domain/istarRules';
 import { normalizeLinkColor } from '../domain/linkColors';
+import {
+  computeAutoElementSize,
+  layoutDiagramInPlace,
+  normalizeModelElementSizes,
+} from '../domain/nodeSizing';
 import type {
   ActorKind,
   ContributionValue,
@@ -280,64 +284,7 @@ function stripDataPrefix(raw: string): string {
 }
 
 function layoutImportedModel(model: DiagramModel): void {
-  if (model.actors.length === 0) return;
-  const cols = Math.max(1, Math.ceil(Math.sqrt(model.actors.length)));
-  const colGap = 420;
-  const rowGap = 380;
-
-  model.actors.forEach((actor, idx) => {
-    const col = idx % cols;
-    const row = Math.floor(idx / cols);
-    actor.x = 100 + col * colGap;
-    actor.y = 100 + row * rowGap;
-
-    const inner = model.elements.filter((e) => e.actorId === actor.id);
-    if (inner.length === 0) return;
-    const innerCols = Math.max(1, Math.ceil(Math.sqrt(inner.length)));
-    const innerRows = Math.ceil(inner.length / innerCols);
-    actor.width = Math.max(280, innerCols * 150 + 80);
-    actor.height = Math.max(240, innerRows * 84 + 95);
-
-    inner.forEach((el, i) => {
-      const ic = i % innerCols;
-      const ir = Math.floor(i / innerCols);
-      el.x = actor.x + 40 + ic * 150;
-      el.y = actor.y + 72 + ir * 84;
-    });
-  });
-
-  model.dependencies.forEach((dep) => {
-    const depEl = dep.dependerElementId
-      ? model.elements.find((e) => e.id === dep.dependerElementId)
-      : undefined;
-    const depActor = model.actors.find((a) => a.id === dep.dependerActorId);
-    const eeEl = dep.dependeeElementId
-      ? model.elements.find((e) => e.id === dep.dependeeElementId)
-      : undefined;
-    const eeActor = model.actors.find((a) => a.id === dep.dependeeActorId);
-    const sx = depEl
-      ? depEl.x + depEl.width / 2
-      : depActor
-        ? depActor.x + depActor.width / 2
-        : 0;
-    const sy = depEl
-      ? depEl.y + depEl.height / 2
-      : depActor
-        ? depActor.y + depActor.height / 2
-        : 0;
-    const ex = eeEl
-      ? eeEl.x + eeEl.width / 2
-      : eeActor
-        ? eeActor.x + eeActor.width / 2
-        : 0;
-    const ey = eeEl
-      ? eeEl.y + eeEl.height / 2
-      : eeActor
-        ? eeActor.y + eeActor.height / 2
-        : 0;
-    dep.x = (sx + ex) / 2 - 55;
-    dep.y = (sy + ey) / 2 - 22;
-  });
+  layoutDiagramInPlace(model);
 }
 
 function parseLinkWord(raw: string): LinkKind {
@@ -489,7 +436,7 @@ function importTextualIstarTxt(raw: string): DiagramModel {
       if (body) {
         elSeq += 1;
         const id = `txt-el-${elSeq}`;
-        const sz = defaultElementSize(kind);
+        const sz = computeAutoElementSize(kind, body);
         elementByName.set(body.toLowerCase(), id);
         model.elements.push({
           id,
@@ -582,6 +529,7 @@ function importTextualIstarTxt(raw: string): DiagramModel {
   }
 
   layoutImportedModel(model);
+  normalizeModelElementSizes(model);
   return model;
 }
 
@@ -638,7 +586,7 @@ export function importAnyJsonModel(rawInput: string): DiagramModel {
 
   if (isNativeLoneStarShape(parsed)) {
     const m = parsed as unknown as DiagramModel;
-    return {
+    const nativeModel: DiagramModel = {
       id: m.id ?? 'imported-model',
       name: m.name ?? 'Imported i* 2.0 Model',
       version: m.version ?? '2.0',
@@ -655,6 +603,8 @@ export function importAnyJsonModel(rawInput: string): DiagramModel {
         updatedAt: '',
       },
     };
+    normalizeModelElementSizes(nativeModel);
+    return nativeModel;
   }
 
   const doc = parsed as unknown as Partial<PiStarDocument>;
@@ -692,7 +642,8 @@ export function importAnyJsonModel(rawInput: string): DiagramModel {
 
     for (const pn of pa.nodes ?? []) {
       const kind = piStarToElementKind(pn.type);
-      const sz = defaultElementSize(kind);
+      const elName = pn.text ?? '';
+      const sz = computeAutoElementSize(kind, elName);
       const nDisp = doc.display?.[pn.id];
       const ex = pn.x && pn.x !== 0 ? pn.x : (nDisp?.x ?? pn.x ?? ax + 40);
       const ey = pn.y && pn.y !== 0 ? pn.y : (nDisp?.y ?? pn.y ?? ay + 70);
@@ -703,7 +654,7 @@ export function importAnyJsonModel(rawInput: string): DiagramModel {
       maxY = Math.max(maxY, ey + sz.height + 24);
       model.elements.push({
         id: pn.id,
-        name: pn.text ?? '',
+        name: elName,
         kind,
         actorId: pa.id,
         x: ex,
@@ -729,10 +680,11 @@ export function importAnyJsonModel(rawInput: string): DiagramModel {
 
   for (const orphan of doc.orphans ?? []) {
     const kind = piStarToElementKind(orphan.type);
-    const sz = defaultElementSize(kind);
+    const orphanName = orphan.text ?? '';
+    const sz = computeAutoElementSize(kind, orphanName);
     model.elements.push({
       id: orphan.id,
-      name: orphan.text ?? '',
+      name: orphanName,
       kind,
       actorId: null,
       x: orphan.x ?? 80,
@@ -778,6 +730,7 @@ export function importAnyJsonModel(rawInput: string): DiagramModel {
     model.links.push(link);
   }
 
+  normalizeModelElementSizes(model);
   return model;
 }
 

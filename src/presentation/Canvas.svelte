@@ -6,6 +6,7 @@
     resolveDragConnection,
   } from '../domain/istarRules';
   import { colorMarkerSlug, normalizeLinkColor } from '../domain/linkColors';
+  import { getActorBadgeMetrics } from '../domain/nodeSizing';
   import type {
     Actor,
     ActorKind,
@@ -21,7 +22,9 @@
   import ActorNode from './shapes/ActorNode.svelte';
   import DependencyNode from './shapes/DependencyNode.svelte';
   import ElementNode from './shapes/ElementNode.svelte';
+  import { getDependencyBox } from './shapes/geometry';
   import LinkEdge from './shapes/LinkEdge.svelte';
+  import { autosizeTextarea } from './textareaAutosize';
 
   export interface ActivePaletteGhost {
     category: 'actor' | 'element';
@@ -99,10 +102,50 @@
     /** Name when the editor opened; the commit writes only if `value` differs from it. */
     original: string;
     value: string;
-    screenX: number;
-    screenY: number;
-    width: number;
+    snapshotTaken: boolean;
+    fallbackX: number;
+    fallbackY: number;
+    fallbackWidth: number;
   } | null>(null);
+
+  let editingAnchor = $derived.by(() => {
+    if (!editing || !svgRef) return null;
+    let wx = editing.fallbackX;
+    let wy = editing.fallbackY;
+    let widthWorld = editing.fallbackWidth;
+
+    if (editing.kind === 'actor') {
+      const actor = modelStore.model.actors.find((a) => a.id === editing?.id);
+      if (actor) {
+        const badge = getActorBadgeMetrics(actor);
+        wx = badge.cx;
+        wy = badge.textCenterY;
+        widthWorld = Math.max(130, badge.r * 2);
+      }
+    } else if (editing.kind === 'element') {
+      const el = modelStore.model.elements.find((e) => e.id === editing?.id);
+      if (el) {
+        wx = el.x + el.width / 2;
+        wy = el.kind === 'quality' ? el.y + el.height * 0.525 : el.y + el.height / 2;
+        widthWorld = el.width;
+      }
+    } else {
+      const dep = modelStore.model.dependencies.find((d) => d.id === editing?.id);
+      if (dep) {
+        const box = getDependencyBox(dep);
+        wx = box.cx;
+        wy = box.cy;
+        widthWorld = box.width;
+      }
+    }
+
+    const rect = svgRef.getBoundingClientRect();
+    return {
+      screenX: rect.left + uiStore.panX + wx * uiStore.zoom,
+      screenY: rect.top + uiStore.panY + wy * uiStore.zoom,
+      minWidth: Math.min(340, Math.max(130, widthWorld * uiStore.zoom)),
+    };
+  });
 
   let issueEntityIds = $derived(
     new Set(
@@ -178,9 +221,13 @@
     if (el) return { x: el.x + el.width / 2, y: el.y + el.height / 2 };
     const actor = modelStore.model.actors.find((a) => a.id === nodeId);
     if (actor) {
+      if (actor.collapsed) {
+        const badge = getActorBadgeMetrics(actor);
+        return { x: badge.cx, y: badge.cy };
+      }
       return {
         x: actor.x + actor.width / 2,
-        y: actor.collapsed ? actor.y + 42 : actor.y + actor.height / 2,
+        y: actor.y + actor.height / 2,
       };
     }
     return { x: 0, y: 0 };
@@ -461,31 +508,69 @@
     widthWorld: number,
   ) {
     if (!svgRef) return;
-    const rect = svgRef.getBoundingClientRect();
     editing = {
       kind,
       id,
       original: currentName,
       value: currentName,
-      screenX: rect.left + uiStore.panX + wx * uiStore.zoom,
-      screenY: rect.top + uiStore.panY + wy * uiStore.zoom,
-      width: Math.max(130, widthWorld * uiStore.zoom),
+      snapshotTaken: false,
+      fallbackX: wx,
+      fallbackY: wy,
+      fallbackWidth: widthWorld,
     };
+  }
+
+  function applyLiveInlineRename(
+    kind: 'actor' | 'element' | 'dependency',
+    id: string,
+    name: string,
+    recordHistory: boolean,
+  ) {
+    if (kind === 'actor') {
+      modelStore.updateActor(id, { name }, recordHistory);
+    } else if (kind === 'element') {
+      modelStore.updateElement(id, { name }, recordHistory);
+    } else {
+      modelStore.updateDependency(id, { dependumName: name }, recordHistory);
+    }
+  }
+
+  function handleInlineInput(e: Event) {
+    if (!editing) return;
+    const val = (e.currentTarget as HTMLTextAreaElement).value;
+    editing.value = val;
+    applyLiveInlineRename(editing.kind, editing.id, val, !editing.snapshotTaken);
+    editing.snapshotTaken = true;
   }
 
   function commitEdit() {
     if (!editing) return;
     const name = inlineRenameResult(editing.original, editing.value);
-    if (name !== null) {
-      if (editing.kind === 'actor') {
-        modelStore.updateActor(editing.id, { name });
-      } else if (editing.kind === 'element') {
-        modelStore.updateElement(editing.id, { name });
-      } else {
-        modelStore.updateDependency(editing.id, { dependumName: name });
-      }
-    }
+    const current = editing;
     editing = null;
+    if (name !== null) {
+      if (name !== current.value || !current.snapshotTaken) {
+        applyLiveInlineRename(
+          current.kind,
+          current.id,
+          name,
+          !current.snapshotTaken,
+        );
+      }
+      return;
+    }
+    if (current.snapshotTaken) {
+      modelStore.discardLastHistorySnapshot();
+    }
+  }
+
+  function cancelEdit() {
+    if (!editing) return;
+    const current = editing;
+    editing = null;
+    if (current.snapshotTaken) {
+      modelStore.discardLastHistorySnapshot();
+    }
   }
 
   function handleLinkBadgeClick(_e: MouseEvent, link: Link) {
@@ -795,15 +880,17 @@
           connectionHighlight={connTone}
           hasIssue={issueEntityIds.has(actor.id)}
           onPointerDownActor={handlePointerDownActor}
-          onDoubleClickActor={(a) =>
+          onDoubleClickActor={(a) => {
+            const badge = getActorBadgeMetrics(a);
             openInlineEdit(
               'actor',
               a.id,
               a.name,
-              a.x + a.width / 2 - 70,
-              a.y + 4,
-              140,
-            )}
+              badge.cx,
+              badge.textCenterY,
+              Math.max(130, badge.r * 2),
+            );
+          }}
           onStartPortLink={startLinkDrag}
           onResizePointerDown={handleResizePointerDown}
           onToggleCollapse={(id) => {
@@ -834,15 +921,17 @@
           selected={uiStore.selection?.type === 'dependency' &&
             uiStore.selection.id === dep.id}
           onPointerDownDep={handlePointerDownDep}
-          onDoubleClickDep={(d) =>
+          onDoubleClickDep={(d) => {
+            const box = getDependencyBox(d);
             openInlineEdit(
               'dependency',
               d.id,
               d.dependumName,
-              d.x,
-              d.y + 10,
-              122,
-            )}
+              box.cx,
+              box.cy,
+              box.width,
+            );
+          }}
         />
       {/each}
 
@@ -868,8 +957,10 @@
               'element',
               item.id,
               item.name,
-              item.x,
-              item.y + item.height / 2 - 14,
+              item.x + item.width / 2,
+              item.kind === 'quality'
+                ? item.y + item.height * 0.525
+                : item.y + item.height / 2,
               item.width,
             )}
           onStartPortLink={startLinkDrag}
@@ -923,19 +1014,34 @@
   </svg>
 
   <!-- Floating Inline Label Input -->
-  {#if editing}
-    <input
-      class="inline-rename-input"
-      type="text"
-      bind:value={editing.value}
-      style={`left:${editing.screenX}px; top:${editing.screenY}px; width:${editing.width}px;`}
-      use:focusOnMount
-      onblur={commitEdit}
-      onkeydown={(e) => {
-        if (e.key === 'Enter') commitEdit();
-        if (e.key === 'Escape') editing = null;
-      }}
-    />
+  {#if editing && editingAnchor}
+    {#key editing.id}
+      <textarea
+        class="inline-rename-input"
+        rows="1"
+        value={editing.value}
+        use:focusOnMount
+        use:autosizeTextarea={{
+          value: editing.value,
+          growWidth: true,
+        }}
+        style={`left:${editingAnchor.screenX}px; top:${editingAnchor.screenY}px; min-inline-size:${editingAnchor.minWidth}px;`}
+        oninput={handleInlineInput}
+        onblur={commitEdit}
+        onkeydown={(e) => {
+          if (e.key === 'Enter' && !e.shiftKey) {
+            if (e.isComposing || e.keyCode === 229) return;
+            e.preventDefault();
+            commitEdit();
+          } else if (e.key === 'Escape') {
+            if (e.isComposing || e.keyCode === 229) return;
+            e.preventDefault();
+            e.stopPropagation();
+            cancelEdit();
+          }
+        }}
+      ></textarea>
+    {/key}
   {/if}
 
   <!-- Bottom-left Active Tool Indicator & Stats -->
@@ -1014,15 +1120,27 @@
   .inline-rename-input {
     position: fixed;
     z-index: 40;
+    transform: translate(-50%, -50%);
     padding: 5px 8px;
     border-radius: 7px;
     border: 2px solid var(--accent-primary);
     background: var(--bg-surface);
     color: var(--text-primary);
     font-weight: 600;
+    line-height: 1.3;
     text-align: center;
     box-shadow: var(--shadow-panel);
     outline: none;
+    field-sizing: content;
+    width: auto;
+    height: auto;
+    max-inline-size: min(340px, 80vw);
+    min-block-size: 2.1em;
+    max-block-size: 12lh;
+    resize: none;
+    overflow-y: auto;
+    white-space: pre-wrap;
+    word-break: break-word;
   }
 
   .canvas-hud-left,

@@ -1,7 +1,8 @@
-use crate::application::{default_element_size, ModelService, PiStarInteropPort};
+use crate::application::{ModelService, PiStarInteropPort};
 use crate::domain::{
-    normalize_hex_color, Actor, ActorKind, ContributionValue, Dependency, DiagramMetadata,
-    DiagramModel, DomainError, ElementKind, IntentionalElement, Link, LinkKind,
+    auto_element_size, normalize_hex_color, normalize_model_element_sizes, Actor, ActorKind,
+    ContributionValue, Dependency, DiagramMetadata, DiagramModel, DomainError, ElementKind,
+    IntentionalElement, Link, LinkKind,
 };
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
@@ -188,6 +189,7 @@ impl PiStarJsonAdapter {
                 for dep in &mut model.dependencies {
                     dep.color = dep.color.take().as_deref().and_then(normalize_hex_color);
                 }
+                normalize_model_element_sizes(&mut model);
                 Ok(model)
             } else {
                 PiStarJsonAdapter.import_pistar_json(cleaned)
@@ -373,7 +375,7 @@ impl PiStarInteropPort for PiStarJsonAdapter {
 
             for pn in &pa.nodes {
                 let kind = pistar_to_element_kind(&pn.kind)?;
-                let (w, h) = default_element_size(kind);
+                let (w, h) = auto_element_size(kind, &pn.text);
                 let node_disp = doc.display.get(&pn.id);
                 let nx = if pn.x == 0.0 {
                     node_disp.and_then(|d| d.x).unwrap_or(pn.x)
@@ -427,7 +429,7 @@ impl PiStarInteropPort for PiStarJsonAdapter {
 
         for orphan in doc.orphans {
             let kind = pistar_to_element_kind(&orphan.kind)?;
-            let (w, h) = default_element_size(kind);
+            let (w, h) = auto_element_size(kind, &orphan.text);
             model.elements.push(IntentionalElement {
                 id: orphan.id,
                 name: orphan.text,
@@ -507,6 +509,7 @@ impl PiStarInteropPort for PiStarJsonAdapter {
             });
         }
 
+        normalize_model_element_sizes(&mut model);
         Ok(model)
     }
 }
@@ -569,7 +572,7 @@ fn import_textual_istar_txt(raw: &str) -> Result<DiagramModel, DomainError> {
             if !clean_name.is_empty() {
                 el_seq += 1;
                 let id = format!("txt-el-{el_seq}");
-                let (w, h) = default_element_size(el_kind);
+                let (w, h) = auto_element_size(el_kind, clean_name);
                 element_by_short_name.insert(clean_name.to_ascii_lowercase(), id.clone());
                 model.elements.push(IntentionalElement {
                     id,

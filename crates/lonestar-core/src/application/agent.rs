@@ -732,14 +732,22 @@ pub fn execute_agent_operations(
                 };
                 let outcome = apply_checked(model, |m| {
                     if let Some(el) = m.find_element_mut(&el_id) {
+                        let mut changed = false;
                         if let Some(nn) = new_name {
-                            if !nn.trim().is_empty() {
-                                el.name = nn.trim().to_string();
+                            let trimmed = nn.trim();
+                            if !trimmed.is_empty() {
+                                el.name = trimmed.to_string();
+                                changed = true;
                             }
                         }
                         if let Some(k) = kind {
                             el.kind = *k;
-                            let (w, h) = crate::application::default_element_size(*k);
+                            changed = true;
+                        }
+                        if changed {
+                            let (w, h) = crate::domain::auto_element_size(el.kind, &el.name);
+                            el.x += (el.width - w) * 0.5;
+                            el.y += (el.height - h) * 0.5;
                             el.width = w;
                             el.height = h;
                         }

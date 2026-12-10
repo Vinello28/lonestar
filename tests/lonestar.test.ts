@@ -13,6 +13,14 @@ import {
   LINK_COLOR_PRESETS,
   normalizeLinkColor,
 } from '../src/domain/linkColors';
+import {
+  computeAutoElementSize,
+  ELEMENT_SIZE_PROFILES,
+  getActorBadgeMetrics,
+  wrapSvgLabel,
+  wrapTextToWidth,
+} from '../src/domain/nodeSizing';
+import { getDependencyBox } from '../src/presentation/shapes/geometry';
 import type { DiagramModel } from '../src/domain/types';
 import {
   computeDiagramBounds,
@@ -53,7 +61,11 @@ import {
   UI_ZOOM_STEP,
   uiStore,
 } from '../src/application/uiStore.svelte';
-import { backendAdapter, isTauriRuntime } from '../src/infrastructure/backendAdapter';
+import {
+  backendAdapter,
+  clientAutoLayout,
+  isTauriRuntime,
+} from '../src/infrastructure/backendAdapter';
 import { modelStore } from '../src/application/modelStore.svelte';
 
 describe('iStar 2.0 client metamodel rules', () => {
@@ -1503,5 +1515,346 @@ describe('Inline rename stays in sync with the Inspector', () => {
     expect(canvas).not.toContain('autofocus');
     expect(canvas).toContain('use:focusOnMount');
     expect(canvas).toContain('inlineRenameResult(editing.original, editing.value)');
+  });
+});
+
+describe('Automatic text-driven node sizing (auto-size)', () => {
+  it('wraps 5+ lines without truncation, preserves explicit newlines, and breaks long unbroken tokens', () => {
+    const longLabel =
+      'Establish continuous zero-trust authentication across distributed mobile edge gateways and audit every authorization decision';
+    const lines = wrapSvgLabel(longLabel, 124, { kind: 'goal' });
+    expect(lines.length).toBeGreaterThanOrEqual(5);
+    expect(lines.join(' ')).toContain('authorization decision');
+
+    const explicit = wrapTextToWidth('First line\n\nThird line\r\nFourth line', 140);
+    expect(explicit.lines).toEqual(['First line', '', 'Third line', 'Fourth line']);
+    expect(explicit.hadForcedWordBreak).toBe(false);
+
+    const unbroken = wrapTextToWidth(
+      'superlongidentifier_segment-alpha/beta.gamma_delta_epsilon',
+      70,
+    );
+    expect(unbroken.hadForcedWordBreak).toBe(true);
+    expect(unbroken.lines.length).toBeGreaterThan(2);
+    expect(unbroken.lines.join('')).toBe(
+      'superlongidentifier_segment-alpha/beta.gamma_delta_epsilon',
+    );
+    expect(wrapTextToWidth('   ', 120).lines).toEqual(['Untitled']);
+  });
+
+  it('computes exact default sizes for short labels and grows/shrinks as even integers across all element kinds', () => {
+    const kinds = ['goal', 'quality', 'task', 'resource'] as const;
+    for (const kind of kinds) {
+      const profile = ELEMENT_SIZE_PROFILES[kind];
+      const shortSz = computeAutoElementSize(kind, 'Short');
+      expect(shortSz.width).toBe(profile.minWidth);
+      expect(shortSz.height).toBe(profile.minHeight);
+
+      const longText =
+        'Deliver Resilient End-to-End Automated Verification Pipeline Across Multi-Region Cloud Infrastructure Without Manual Downtime';
+      const longSz = computeAutoElementSize(kind, longText);
+      expect(longSz.width).toBeGreaterThanOrEqual(profile.minWidth);
+      expect(longSz.width).toBeLessThanOrEqual(profile.maxAutoWidth);
+      expect(longSz.height).toBeGreaterThan(profile.minHeight);
+      expect(longSz.width % 2).toBe(0);
+      expect(longSz.height % 2).toBe(0);
+      expect(longSz.lines.length).toBeGreaterThanOrEqual(4);
+      expect(longSz.lines.join(' ')).toContain('Manual Downtime');
+
+      const shrunkSz = computeAutoElementSize(kind, 'Pay');
+      expect(shrunkSz.width).toBe(profile.minWidth);
+      expect(shrunkSz.height).toBe(profile.minHeight);
+    }
+  });
+
+  it('grows actor, agent, and role badge radii and keeps kind-specific text center offsets', () => {
+    const shortActor = getActorBadgeMetrics({
+      name: 'User',
+      kind: 'actor',
+      x: 100,
+      y: 100,
+      width: 280,
+      collapsed: false,
+    });
+    expect(shortActor.r).toBe(34);
+    expect(shortActor.cy).toBe(116);
+    expect(shortActor.textCenterY).toBe(shortActor.cy);
+
+    const longName =
+      'Autonomous Distributed Enterprise Compliance Orchestration Service';
+    const longAgent = getActorBadgeMetrics({
+      name: longName,
+      kind: 'agent',
+      x: 100,
+      y: 100,
+      width: 280,
+      collapsed: false,
+    });
+    expect(longAgent.r).toBeGreaterThan(34);
+    expect(longAgent.textCenterY).toBeGreaterThan(longAgent.cy);
+    expect(longAgent.lines.join(' ')).toContain('Orchestration Service');
+
+    const longCollapsedRole = getActorBadgeMetrics({
+      name: longName,
+      kind: 'role',
+      x: 100,
+      y: 100,
+      width: 280,
+      collapsed: true,
+    });
+    expect(longCollapsedRole.r).toBeGreaterThan(40);
+    expect(longCollapsedRole.cy).toBe(100 + longCollapsedRole.r + 2);
+    expect(longCollapsedRole.textCenterY).toBeLessThan(longCollapsedRole.cy);
+  });
+
+  it('auto-resizes elements, dependencies, and actors symmetrically in modelStore and supports discardLastHistorySnapshot', () => {
+    modelStore.openDocument(guardFixture());
+    expect(modelStore.past).toHaveLength(0);
+
+    const buyBefore = modelStore.model.elements.find((e) => e.id === 'buy')!;
+    const cxBefore = buyBefore.x + buyBefore.width / 2;
+    const cyBefore = buyBefore.y + buyBefore.height / 2;
+
+    const longGoalName =
+      'Achieve Complete Customer Satisfaction Throughout Global Checkout And Post-Purchase Support';
+    expect(modelStore.updateElement('buy', { name: longGoalName }, true)).toBeNull();
+    expect(modelStore.past).toHaveLength(1);
+
+    const buyGrown = modelStore.model.elements.find((e) => e.id === 'buy')!;
+    expect(buyGrown.width).toBeGreaterThan(124);
+    expect(buyGrown.height).toBeGreaterThan(50);
+    expect(Math.abs(buyGrown.x + buyGrown.width / 2 - cxBefore)).toBeLessThanOrEqual(1);
+    expect(Math.abs(buyGrown.y + buyGrown.height / 2 - cyBefore)).toBeLessThanOrEqual(1);
+
+    const cust = modelStore.model.actors.find((a) => a.id === 'cust')!;
+    const custBadge = getActorBadgeMetrics(cust);
+    expect(buyGrown.x).toBeGreaterThanOrEqual(cust.x + 28);
+    expect(buyGrown.y).toBeGreaterThanOrEqual(cust.y + Math.max(44, custBadge.r + 24));
+    expect(buyGrown.x + buyGrown.width).toBeLessThanOrEqual(cust.x + cust.width - 28);
+    expect(buyGrown.y + buyGrown.height).toBeLessThanOrEqual(cust.y + cust.height - 28);
+
+    // Live-typing with recordHistory=false shrinks back without pushing another history entry
+    expect(modelStore.updateElement('buy', { name: 'Buy' }, false)).toBeNull();
+    expect(modelStore.past).toHaveLength(1);
+    expect(buyGrown.width).toBe(ELEMENT_SIZE_PROFILES.goal.minWidth);
+    expect(buyGrown.height).toBe(ELEMENT_SIZE_PROFILES.goal.minHeight);
+
+    // discardLastHistorySnapshot reverts without populating redo stack
+    modelStore.discardLastHistorySnapshot();
+    expect(modelStore.past).toHaveLength(0);
+    expect(modelStore.canRedo).toBe(false);
+    expect(modelStore.model.elements.find((e) => e.id === 'buy')?.name).toBe('Buy');
+
+    // Dependency center stays fixed across dependum auto-resize
+    const depRes = modelStore.addDependency({
+      dependerActorId: 'cust',
+      dependerElementId: 'pay',
+      dependeeActorId: 'bank',
+      dependeeElementId: null,
+      dependumName: 'Pay',
+      dependumKind: 'goal',
+      x: 250,
+      y: 120,
+    });
+    expect(depRes.ok).toBe(true);
+    const depId = depRes.dependency!.id;
+    const boxBefore = getDependencyBox(depRes.dependency!);
+    modelStore.updateDependency(depId, {
+      dependumName: 'Guaranteed Real-Time Fraud-Free Payment Authorization Receipt',
+      dependumKind: 'quality',
+    });
+    const depAfter = modelStore.model.dependencies.find((d) => d.id === depId)!;
+    const boxAfter = getDependencyBox(depAfter);
+    expect(boxAfter.width).toBeGreaterThan(boxBefore.width);
+    expect(boxAfter.height).toBeGreaterThan(boxBefore.height);
+    expect(Math.abs(boxAfter.cx - boxBefore.cx)).toBeLessThanOrEqual(1);
+    expect(Math.abs(boxAfter.cy - boxBefore.cy)).toBeLessThanOrEqual(1);
+
+    // Actor name growth expands actor boundary symmetrically
+    const bankBefore = modelStore.model.actors.find((a) => a.id === 'bank')!;
+    const bankCxBefore = bankBefore.x + bankBefore.width / 2;
+    modelStore.updateActor('bank', {
+      name: 'International Interbank Clearing Settlement Consortium Organization',
+    });
+    const bankAfter = modelStore.model.actors.find((a) => a.id === 'bank')!;
+    const bankBadge = getActorBadgeMetrics(bankAfter);
+    expect(bankAfter.width).toBeGreaterThanOrEqual(bankBadge.r * 2 + 40);
+    expect(Math.abs(bankAfter.x + bankAfter.width / 2 - bankCxBefore)).toBeLessThanOrEqual(1);
+  });
+
+  it('computes diagram bounds including enlarged actor badges and auto-sized dependums', () => {
+    const model: DiagramModel = {
+      id: 'b-test',
+      name: 'Bounds',
+      version: '2.0',
+      actors: [
+        {
+          id: 'a1',
+          name: 'Very Long Collapsed Strategic Actor Responsibility Name That Expands Badge Radius',
+          kind: 'actor',
+          x: 200,
+          y: 200,
+          width: 280,
+          height: 240,
+          collapsed: true,
+          customProperties: {},
+        },
+      ],
+      elements: [],
+      links: [],
+      dependencies: [
+        {
+          id: 'd1',
+          dependerActorId: 'a1',
+          dependerElementId: null,
+          dependeeActorId: 'a1',
+          dependeeElementId: null,
+          dependumName:
+            'Comprehensive Long Multi-Line Dependum Deliverable Specification For Downstream Consumers',
+          dependumKind: 'task',
+          x: 600,
+          y: 300,
+          customProperties: {},
+        },
+      ],
+      metadata: { author: '', description: '', createdAt: '', updatedAt: '' },
+    };
+
+    const badge = getActorBadgeMetrics(model.actors[0]);
+    const depBox = getDependencyBox(model.dependencies[0]);
+    const bounds = computeDiagramBounds(model, 20);
+    expect(bounds.minX).toBeLessThanOrEqual(Math.floor(badge.cx - badge.r - 20));
+    expect(bounds.minY).toBeLessThanOrEqual(Math.floor(badge.cy - badge.r - 20));
+    expect(bounds.minX + bounds.width).toBeGreaterThanOrEqual(
+      Math.ceil(depBox.x + depBox.width + 20),
+    );
+    expect(bounds.minY + bounds.height).toBeGreaterThanOrEqual(
+      Math.ceil(depBox.y + depBox.height + 20),
+    );
+  });
+
+  it('lays out large actors and elements in clientAutoLayout without overlap', () => {
+    const model = guardFixture();
+    model.actors[0].name =
+      'Global Multi-Channel Retail Customer Experience Organization';
+    model.elements[0].name =
+      'Complete Seamless Multi-Currency Checkout Verification Without Timeout Or Failure';
+    model.elements[1].name =
+      'Execute Tokenized Settlement And Emit Signed Audit Ledger Receipt Immediately';
+    model.elements[2].name =
+      'Browse Full Catalog With Real-Time Inventory Availability Filtering';
+
+    const laidOut = clientAutoLayout(model);
+    const [a0, a1] = laidOut.actors;
+    expect(a0.x + a0.width + 100).toBeLessThanOrEqual(a1.x);
+
+    const a0Badge = getActorBadgeMetrics(a0);
+    for (const el of laidOut.elements.filter((e) => e.actorId === a0.id)) {
+      expect(el.x).toBeGreaterThanOrEqual(a0.x + 28);
+      expect(el.x + el.width).toBeLessThanOrEqual(a0.x + a0.width - 28);
+      expect(el.y).toBeGreaterThanOrEqual(a0.y + Math.max(72, a0Badge.r + 32));
+      expect(el.y + el.height).toBeLessThanOrEqual(a0.y + a0.height - 28);
+    }
+  });
+
+  it('auto-sizes nodes on importAnyJsonModel for piStar JSON, .txt, and native LoneStar JSON', () => {
+    const longGoalText =
+      'Ensure Continuous Regulatory Compliance Across All International Data Processing Pipelines';
+    const pistarRaw = JSON.stringify({
+      actors: [
+        {
+          id: 'pa1',
+          text: 'Compliance Officer',
+          type: 'istar.Role',
+          x: 50,
+          y: 50,
+          nodes: [
+            {
+              id: 'pg1',
+              text: longGoalText,
+              type: 'istar.Goal',
+              x: 90,
+              y: 120,
+            },
+          ],
+        },
+      ],
+      orphans: [
+        {
+          id: 'po1',
+          text: 'Long Orphan Quality Attribute Requiring Expanded Cloud Envelope',
+          type: 'istar.Quality',
+          x: 500,
+          y: 100,
+        },
+      ],
+      dependencies: [],
+      links: [],
+      display: {},
+      tool: 'pistar.2.1.0',
+      istar: '2.0',
+    });
+
+    const fromPiStar = importAnyJsonModel(pistarRaw);
+    const pg1 = fromPiStar.elements.find((e) => e.id === 'pg1')!;
+    const po1 = fromPiStar.elements.find((e) => e.id === 'po1')!;
+    expect(pg1.width).toBeGreaterThan(ELEMENT_SIZE_PROFILES.goal.minWidth);
+    expect(pg1.height).toBeGreaterThan(ELEMENT_SIZE_PROFILES.goal.minHeight);
+    expect(po1.width).toBeGreaterThan(ELEMENT_SIZE_PROFILES.quality.minWidth);
+    expect(po1.height).toBeGreaterThan(ELEMENT_SIZE_PROFILES.quality.minHeight);
+
+    const fromTxt = importAnyJsonModel(`
+Model: AutoSize TXT
+Role: Auditor
+Goal: ${longGoalText}
+`);
+    const txtGoal = fromTxt.elements[0];
+    const txtActor = fromTxt.actors[0];
+    expect(txtGoal.width).toBeGreaterThan(ELEMENT_SIZE_PROFILES.goal.minWidth);
+    expect(txtGoal.x + txtGoal.width).toBeLessThanOrEqual(txtActor.x + txtActor.width);
+    expect(txtGoal.y + txtGoal.height).toBeLessThanOrEqual(txtActor.y + txtActor.height);
+
+    const undersizedNative: DiagramModel = {
+      id: 'native-small',
+      name: 'Undersized Native',
+      version: '2.0',
+      actors: [
+        {
+          id: 'na1',
+          name: 'Operator',
+          kind: 'actor',
+          x: 100,
+          y: 100,
+          width: 180,
+          height: 150,
+          collapsed: false,
+          customProperties: {},
+        },
+      ],
+      elements: [
+        {
+          id: 'ne1',
+          name: longGoalText,
+          kind: 'goal',
+          actorId: 'na1',
+          x: 130,
+          y: 160,
+          width: 120,
+          height: 50,
+          customProperties: {},
+        },
+      ],
+      links: [],
+      dependencies: [],
+      metadata: { author: '', description: '', createdAt: '', updatedAt: '' },
+    };
+    const fromNative = importAnyJsonModel(exportModelToLoneStarJson(undersizedNative));
+    const ne1 = fromNative.elements[0];
+    const na1 = fromNative.actors[0];
+    expect(ne1.width).toBeGreaterThan(120);
+    expect(ne1.height).toBeGreaterThan(50);
+    expect(ne1.x).toBeGreaterThanOrEqual(na1.x + 28);
+    expect(ne1.x + ne1.width).toBeLessThanOrEqual(na1.x + na1.width - 28);
+    expect(ne1.y + ne1.height).toBeLessThanOrEqual(na1.y + na1.height - 28);
   });
 });

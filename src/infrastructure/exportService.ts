@@ -1,4 +1,6 @@
+import { getActorBadgeMetrics } from '../domain/nodeSizing';
 import type { DiagramModel } from '../domain/types';
+import { getDependencyBox } from '../presentation/shapes/geometry';
 
 export interface DiagramBounds {
   minX: number;
@@ -86,12 +88,18 @@ export function computeDiagramBounds(
   let maxY = -Infinity;
 
   for (const actor of model.actors) {
-    const w = actor.collapsed ? Math.max(actor.width, 130) : actor.width;
-    const h = actor.collapsed ? 105 : actor.height;
-    minX = Math.min(minX, actor.x);
-    minY = Math.min(minY, actor.y);
-    maxX = Math.max(maxX, actor.x + w);
-    maxY = Math.max(maxY, actor.y + h);
+    const badge = getActorBadgeMetrics(actor);
+    minX = Math.min(minX, badge.cx - badge.r);
+    minY = Math.min(minY, badge.cy - badge.r);
+    maxX = Math.max(maxX, badge.cx + badge.r);
+    maxY = Math.max(maxY, badge.cy + badge.r);
+
+    if (!actor.collapsed) {
+      minX = Math.min(minX, actor.x);
+      minY = Math.min(minY, actor.y);
+      maxX = Math.max(maxX, actor.x + actor.width);
+      maxY = Math.max(maxY, actor.y + actor.height);
+    }
   }
 
   for (const el of model.elements) {
@@ -102,10 +110,11 @@ export function computeDiagramBounds(
   }
 
   for (const dep of model.dependencies) {
-    minX = Math.min(minX, dep.x);
-    minY = Math.min(minY, dep.y);
-    maxX = Math.max(maxX, dep.x + 132);
-    maxY = Math.max(maxY, dep.y + 58);
+    const box = getDependencyBox(dep);
+    minX = Math.min(minX, box.x);
+    minY = Math.min(minY, box.y);
+    maxX = Math.max(maxX, box.x + box.width);
+    maxY = Math.max(maxY, box.y + box.height);
   }
 
   if (!Number.isFinite(minX)) {

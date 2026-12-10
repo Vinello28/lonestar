@@ -4,8 +4,9 @@ use lonestar_core::application::{
     ModelService, PiStarInteropPort,
 };
 use lonestar_core::domain::{
-    normalize_hex_color, ActorKind, ContributionValue, Dependency, DiagramModel, ElementKind,
-    LinkKind, MetamodelError, ValidationSeverity,
+    actor_badge_radius, auto_element_size, element_inner_width, normalize_hex_color,
+    normalize_model_element_sizes, wrap_text_to_width, ActorKind, ContributionValue, Dependency,
+    DiagramModel, ElementKind, LinkKind, MetamodelError, ValidationSeverity, ELEMENT_FONT_SIZE,
 };
 use lonestar_core::infrastructure::{builtin_template, PiStarJsonAdapter};
 use std::collections::BTreeMap;
@@ -1321,4 +1322,420 @@ fn link_and_dependency_color_service_and_serialization_roundtrip() {
     ModelService::set_dependency_color(&mut model, "d-1", Some("   ")).unwrap();
     assert_eq!(model.links[0].color, None);
     assert_eq!(model.dependencies[0].color, None);
+}
+
+#[test]
+fn auto_element_size_and_text_wrapping_parity() {
+    // 1. Short labels return exact default dimensions
+    assert_eq!(
+        auto_element_size(ElementKind::Goal, "Short Goal"),
+        (124.0, 50.0)
+    );
+    assert_eq!(
+        auto_element_size(ElementKind::Quality, "High Speed"),
+        (128.0, 56.0)
+    );
+    assert_eq!(
+        auto_element_size(ElementKind::Task, "Run Task"),
+        (130.0, 52.0)
+    );
+    assert_eq!(
+        auto_element_size(ElementKind::Resource, "API Key"),
+        (122.0, 48.0)
+    );
+
+    // 2. Long multi-line labels across every ElementKind grow without truncation and use even dimensions
+    let long_label = "Ensure end-to-end encrypted audit trail availability across distributed regional hospital clusters without degrading clinical response latency";
+    let cases = [
+        (ElementKind::Goal, 124.0, 50.0, 264.0),
+        (ElementKind::Quality, 128.0, 56.0, 280.0),
+        (ElementKind::Task, 130.0, 52.0, 274.0),
+        (ElementKind::Resource, 122.0, 48.0, 256.0),
+    ];
+    for (kind, min_w, min_h, max_w) in cases {
+        let (w, h) = auto_element_size(kind, long_label);
+        assert!(
+            w >= min_w && w <= max_w,
+            "{kind:?} width out of bounds: {w}"
+        );
+        assert!(h > min_h, "{kind:?} height should grow for long label: {h}");
+        assert_eq!(w % 2.0, 0.0, "{kind:?} width must be even: {w}");
+        assert_eq!(h % 2.0, 0.0, "{kind:?} height must be even: {h}");
+
+        let wrapped = wrap_text_to_width(
+            long_label,
+            element_inner_width(kind, w),
+            ELEMENT_FONT_SIZE,
+            500,
+        );
+        assert!(
+            wrapped.lines.len() >= 4,
+            "expected >=4 wrapped lines without truncation for {kind:?}, got {:?}",
+            wrapped.lines
+        );
+        let rejoined = wrapped.lines.join(" ");
+        for word in long_label.split_whitespace() {
+            assert!(
+                rejoined.contains(word),
+                "word '{word}' was lost/truncated in {rejoined}"
+            );
+        }
+    }
+
+    // 3. Unbroken long words (including hyphenated and multi-byte UTF-8) wrap cleanly without panicking
+    let unbroken_utf8 =
+        "Supercalifragilisticexpialidocious-àèéìòù-endpoint/v2/diagnostics_extra_long_identifier";
+    let wrapped_unbroken = wrap_text_to_width(unbroken_utf8, 90.0, ELEMENT_FONT_SIZE, 500);
+    assert!(wrapped_unbroken.had_forced_word_break);
+    assert!(wrapped_unbroken.lines.len() >= 3);
+    assert_eq!(wrapped_unbroken.lines.concat(), unbroken_utf8);
+    assert!(
+        wrapped_unbroken
+            .lines
+            .iter()
+            .any(|line| line.ends_with('-') || line.ends_with('/') || line.ends_with('_')),
+        "expected break preference at separator when available, got {:?}",
+        wrapped_unbroken.lines
+    );
+
+    let sep_pref = wrap_text_to_width("abcdefghij-klmnopqrstuvwxyz", 90.0, ELEMENT_FONT_SIZE, 500);
+    assert!(sep_pref.had_forced_word_break);
+    assert_eq!(sep_pref.lines[0], "abcdefghij-");
+
+    // 4. Explicit newlines preserve empty inner lines and grow height
+    let explicit_lines = "First objective\n\nThird objective\nFourth objective";
+    let wrapped_nl = wrap_text_to_width(explicit_lines, 180.0, ELEMENT_FONT_SIZE, 500);
+    assert_eq!(
+        wrapped_nl.lines,
+        vec!["First objective", "", "Third objective", "Fourth objective"]
+    );
+    let (_, h_nl) = auto_element_size(ElementKind::Goal, explicit_lines);
+    assert!(h_nl >= 76.0);
+
+    // 5. Actor badge radius scales for long actor labels
+    assert_eq!(actor_badge_radius("Student", ActorKind::Role, false), 34.0);
+    assert_eq!(actor_badge_radius("Student", ActorKind::Role, true), 40.0);
+    let big_r = actor_badge_radius(
+        "Regional Healthcare Interoperability Authority Coordinator",
+        ActorKind::Agent,
+        false,
+    );
+    assert!(big_r > 34.0);
+}
+
+#[test]
+fn auto_layout_prevents_actor_overlap_and_contains_long_elements() {
+    let mut model = DiagramModel::new("m-layout", "Large Labels Layout");
+    ModelService::add_actor(
+        &mut model,
+        "a1",
+        "Regional Healthcare Interoperability Authority",
+        ActorKind::Agent,
+        0.0,
+        0.0,
+    );
+    ModelService::add_actor(
+        &mut model,
+        "a2",
+        "Clinical Triage & Patient Safety Board",
+        ActorKind::Role,
+        0.0,
+        0.0,
+    );
+
+    let long_goal = "Guarantee continuous fault-tolerant clinical telemetry synchronization across emergency units";
+    let long_quality =
+        "High end-to-end diagnostic reliability and regulatory privacy compliance under peak load";
+    let long_task =
+        "Execute automated cryptographic verification and multi-region failover orchestration";
+    let long_res = "Encrypted Distributed Electronic Health Record Replication Log Snapshot";
+
+    ModelService::add_element(
+        &mut model,
+        "e1",
+        long_goal,
+        ElementKind::Goal,
+        Some("a1".into()),
+        0.0,
+        0.0,
+    );
+    ModelService::add_element(
+        &mut model,
+        "e2",
+        long_quality,
+        ElementKind::Quality,
+        Some("a1".into()),
+        0.0,
+        0.0,
+    );
+    ModelService::add_element(
+        &mut model,
+        "e3",
+        long_task,
+        ElementKind::Task,
+        Some("a1".into()),
+        0.0,
+        0.0,
+    );
+    ModelService::add_element(
+        &mut model,
+        "e4",
+        long_res,
+        ElementKind::Resource,
+        Some("a2".into()),
+        0.0,
+        0.0,
+    );
+    ModelService::add_dependency(
+        &mut model,
+        Dependency {
+            id: "d1".into(),
+            depender_actor_id: "a1".into(),
+            depender_element_id: Some("e3".into()),
+            dependee_actor_id: "a2".into(),
+            dependee_element_id: Some("e4".into()),
+            dependum_name: "Verified Telemetry Audit Record Package".into(),
+            dependum_kind: ElementKind::Resource,
+            x: 0.0,
+            y: 0.0,
+            custom_properties: BTreeMap::new(),
+            color: None,
+        },
+    )
+    .unwrap();
+
+    ModelService::auto_layout(&mut model);
+
+    // Every element stays strictly inside its owning actor boundary
+    for el in &model.elements {
+        let aid = el.actor_id.as_ref().unwrap();
+        let actor = model.find_actor(aid).unwrap();
+        assert!(
+            el.x >= actor.x && el.x + el.width <= actor.x + actor.width,
+            "element {} horizontally overflows actor {}: {:?} vs {:?}",
+            el.id,
+            actor.id,
+            (el.x, el.width),
+            (actor.x, actor.width)
+        );
+        assert!(
+            el.y >= actor.y && el.y + el.height <= actor.y + actor.height,
+            "element {} vertically overflows actor {}: {:?} vs {:?}",
+            el.id,
+            actor.id,
+            (el.y, el.height),
+            (actor.y, actor.height)
+        );
+    }
+
+    // Actors never overlap
+    let a1 = model.find_actor("a1").unwrap();
+    let a2 = model.find_actor("a2").unwrap();
+    let separated_x = a1.x + a1.width <= a2.x || a2.x + a2.width <= a1.x;
+    let separated_y = a1.y + a1.height <= a2.y || a2.y + a2.height <= a1.y;
+    assert!(
+        separated_x || separated_y,
+        "actors overlap: a1=({}, {}, {}, {}), a2=({}, {}, {}, {})",
+        a1.x,
+        a1.y,
+        a1.width,
+        a1.height,
+        a2.x,
+        a2.y,
+        a2.width,
+        a2.height
+    );
+
+    // Dependency is centered using auto_element_size of its dependum
+    let e3 = model.find_element("e3").unwrap();
+    let e4 = model.find_element("e4").unwrap();
+    let (dep_w, dep_h) = auto_element_size(
+        ElementKind::Resource,
+        "Verified Telemetry Audit Record Package",
+    );
+    let expected_dep_x = ((e3.x + e3.width * 0.5) + (e4.x + e4.width * 0.5)) * 0.5 - dep_w * 0.5;
+    let expected_dep_y = ((e3.y + e3.height * 0.5) + (e4.y + e4.height * 0.5)) * 0.5 - dep_h * 0.5;
+    assert!((model.dependencies[0].x - expected_dep_x).abs() < 1e-6);
+    assert!((model.dependencies[0].y - expected_dep_y).abs() < 1e-6);
+}
+
+#[test]
+fn agent_add_and_update_element_auto_sizes_elements() {
+    let mut model = DiagramModel::new("m-agent-size", "Agent Sizing");
+    let long_text =
+        "Continuously monitor clinical telemetry integrity and encrypt transmitted packets";
+    let add_report = execute_agent_operations(
+        &mut model,
+        &[
+            AgentOperation::AddActor {
+                name: "System".to_string(),
+                kind: ActorKind::Agent,
+            },
+            AgentOperation::AddElement {
+                actor: "System".to_string(),
+                name: long_text.to_string(),
+                kind: ElementKind::Task,
+            },
+        ],
+    );
+    assert!(add_report.errors.is_empty(), "{:?}", add_report.errors);
+    let expected_task = auto_element_size(ElementKind::Task, long_text);
+    let el_id = {
+        let el = &model.elements[0];
+        assert_eq!((el.width, el.height), expected_task);
+        assert!(el.width > 130.0 && el.height > 52.0);
+        el.id.clone()
+    };
+
+    // UpdateElement with a short Quality name resizes to Quality auto size
+    let short_quality = "Fast";
+    let upd_report = execute_agent_operations(
+        &mut model,
+        &[AgentOperation::UpdateElement {
+            element: el_id.clone(),
+            actor: Some("System".to_string()),
+            new_name: Some(short_quality.to_string()),
+            kind: Some(ElementKind::Quality),
+        }],
+    );
+    assert!(upd_report.errors.is_empty(), "{:?}", upd_report.errors);
+    {
+        let updated = &model.elements[0];
+        assert_eq!(
+            (updated.width, updated.height),
+            auto_element_size(ElementKind::Quality, short_quality)
+        );
+    }
+
+    // UpdateElement with only new_name grows again
+    let long_quality = "Maintain zero-downtime disaster recovery readiness across primary and standby data centers";
+    let upd_long_report = execute_agent_operations(
+        &mut model,
+        &[AgentOperation::UpdateElement {
+            element: el_id,
+            actor: Some("System".to_string()),
+            new_name: Some(long_quality.to_string()),
+            kind: None,
+        }],
+    );
+    assert!(
+        upd_long_report.errors.is_empty(),
+        "{:?}",
+        upd_long_report.errors
+    );
+    let resized = &model.elements[0];
+    assert_eq!(
+        (resized.width, resized.height),
+        auto_element_size(ElementKind::Quality, long_quality)
+    );
+    assert!(resized.height > 56.0);
+}
+
+#[test]
+fn pistar_json_native_json_and_txt_imports_auto_size_long_labels() {
+    let long_goal =
+        "Deliver personalized adaptive learning recommendations across multi-semester curricula";
+    let long_quality = "Transparent explainability and fairness across diverse student cohorts";
+
+    // 1. piStar JSON
+    let pistar_json = serde_json::json!({
+        "actors": [{
+            "id": "a1",
+            "text": "Educator",
+            "type": "istar.Role",
+            "x": 100,
+            "y": 100,
+            "nodes": [{
+                "id": "g1",
+                "text": long_goal,
+                "type": "istar.Goal",
+                "x": 140,
+                "y": 160
+            }]
+        }],
+        "orphans": [{
+            "id": "q1",
+            "text": long_quality,
+            "type": "istar.Quality",
+            "x": 450,
+            "y": 160
+        }],
+        "dependencies": [],
+        "links": [],
+        "display": {},
+        "tool": "pistar.2.1.0",
+        "istar": "2.0"
+    })
+    .to_string();
+    let imported_pistar = PiStarJsonAdapter::import_any_json(&pistar_json).unwrap();
+    let g1 = imported_pistar.find_element("g1").unwrap();
+    let q1 = imported_pistar.find_element("q1").unwrap();
+    assert_eq!(
+        (g1.width, g1.height),
+        auto_element_size(ElementKind::Goal, long_goal)
+    );
+    assert_eq!(
+        (q1.width, q1.height),
+        auto_element_size(ElementKind::Quality, long_quality)
+    );
+
+    // 2. Textual .txt import
+    let textual =
+        format!("Name: Adaptive LMS\nRole: Educator\nGoal: {long_goal}\nQuality: {long_quality}\n");
+    let imported_txt = PiStarJsonAdapter::import_any_json(&textual).unwrap();
+    assert_eq!(
+        (
+            imported_txt.elements[0].width,
+            imported_txt.elements[0].height
+        ),
+        auto_element_size(ElementKind::Goal, long_goal)
+    );
+    assert_eq!(
+        (
+            imported_txt.elements[1].width,
+            imported_txt.elements[1].height
+        ),
+        auto_element_size(ElementKind::Quality, long_quality)
+    );
+
+    // 3. Native LoneStar JSON normalization grows under-sized elements and owner actor boundary
+    let mut legacy = DiagramModel::new("m-legacy", "Legacy Under-sized");
+    ModelService::add_actor(&mut legacy, "a1", "Educator", ActorKind::Role, 100.0, 100.0);
+    legacy.actors[0].width = 180.0;
+    legacy.actors[0].height = 150.0;
+    legacy
+        .elements
+        .push(lonestar_core::domain::IntentionalElement {
+            id: "e-legacy".into(),
+            name: long_goal.to_string(),
+            kind: ElementKind::Goal,
+            actor_id: Some("a1".into()),
+            x: 130.0,
+            y: 160.0,
+            width: 124.0,
+            height: 50.0,
+            custom_properties: BTreeMap::new(),
+        });
+    let legacy_json = serde_json::to_string(&legacy).unwrap();
+    let normalized = PiStarJsonAdapter::import_any_json(&legacy_json).unwrap();
+    let norm_el = normalized.find_element("e-legacy").unwrap();
+    let norm_actor = normalized.find_actor("a1").unwrap();
+    assert_eq!(
+        (norm_el.width, norm_el.height),
+        auto_element_size(ElementKind::Goal, long_goal)
+    );
+    assert!(
+        norm_el.x >= norm_actor.x && norm_el.x + norm_el.width <= norm_actor.x + norm_actor.width
+    );
+    assert!(
+        norm_el.y >= norm_actor.y && norm_el.y + norm_el.height <= norm_actor.y + norm_actor.height
+    );
+
+    // Direct normalize_model_element_sizes sanity check
+    let mut direct = legacy;
+    normalize_model_element_sizes(&mut direct);
+    assert_eq!(
+        (direct.elements[0].width, direct.elements[0].height),
+        auto_element_size(ElementKind::Goal, long_goal)
+    );
 }

@@ -1,6 +1,6 @@
 <script lang="ts">
+  import { getActorBadgeMetrics } from '../../domain/nodeSizing';
   import type { Actor } from '../../domain/types';
-  import { wrapSvgLabel } from './textWrap';
 
   interface Props {
     actor: Actor;
@@ -28,12 +28,16 @@
     onToggleCollapse,
   }: Props = $props();
 
-  let badgeCx = $derived(actor.x + actor.width / 2);
-  let badgeCy = $derived(actor.collapsed ? actor.y + 42 : actor.y + 16);
-  let badgeR = $derived(actor.collapsed ? 40 : 34);
-  let lines = $derived(wrapSvgLabel(actor.name, badgeR * 2 - 6));
-  const lineH = 13;
-  let startY = $derived(badgeCy - ((lines.length - 1) * lineH) / 2 + 4);
+  let badge = $derived(getActorBadgeMetrics(actor));
+  let badgeCx = $derived(badge.cx);
+  let badgeCy = $derived(badge.cy);
+  let badgeR = $derived(badge.r);
+  let lines = $derived(badge.lines);
+  let lineH = $derived(badge.lineHeight);
+  let startY = $derived(
+    badge.textCenterY - ((lines.length - 1) * lineH) / 2 + 4,
+  );
+  let collapseBtnOffset = $derived(Math.round(badgeR * 0.707 + 6));
 
   let strokeColor = $derived(
     connectionHighlight === 'valid'
@@ -185,7 +189,7 @@
       pointer-events="none"
     >
       {#each lines as line, idx}
-        <tspan x={badgeCx} dy={idx === 0 ? 0 : lineH}>{line}</tspan>
+        <tspan x={badgeCx} dy={idx === 0 ? 0 : lineH}>{line || '\u00A0'}</tspan>
       {/each}
     </text>
   </g>
@@ -211,16 +215,16 @@
   >
     <title>{actor.collapsed ? 'Expand SR Boundary' : 'Collapse to SD Actor'}</title>
     <circle
-      cx={badgeCx + badgeR - 4}
-      cy={badgeCy - badgeR + 4}
+      cx={badgeCx + collapseBtnOffset}
+      cy={badgeCy - collapseBtnOffset}
       r="9"
       fill="var(--bg-surface)"
       stroke="var(--border-strong)"
       stroke-width="1.2"
     />
     <text
-      x={badgeCx + badgeR - 4}
-      y={badgeCy - badgeR + 8}
+      x={badgeCx + collapseBtnOffset}
+      y={badgeCy - collapseBtnOffset + 4}
       text-anchor="middle"
       font-size="11"
       font-weight="700"

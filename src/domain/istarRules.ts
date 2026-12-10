@@ -1,3 +1,4 @@
+import { getActorBadgeMetrics } from './nodeSizing';
 import type {
   ActiveTool,
   Actor,
@@ -29,11 +30,11 @@ export function pointInsideActorBoundary(
   py: number,
 ): boolean {
   if (actor.collapsed) {
-    const cx = actor.x + actor.width / 2;
-    const cy = actor.y + 42;
+    const { cx, cy, r } = getActorBadgeMetrics(actor);
+    const hitR = r + 4;
     const dx = px - cx;
     const dy = py - cy;
-    return dx * dx + dy * dy <= 44 * 44;
+    return dx * dx + dy * dy <= hitR * hitR;
   }
   return (
     px >= actor.x &&

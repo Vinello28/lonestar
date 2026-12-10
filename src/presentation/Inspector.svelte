@@ -9,6 +9,7 @@
     ElementKind,
     LinkKind,
   } from '../domain/types';
+  import { autosizeTextarea } from './textareaAutosize';
 
   let selectedActor = $derived(
     uiStore.selection?.type === 'actor'
@@ -58,13 +59,61 @@
   let newPropKey = $state('');
   let newPropVal = $state('');
   let colorDragSnapshotTaken = $state(false);
+  let textEditSnapshotTaken = $state(false);
 
   $effect(() => {
     void uiStore.selection;
     newPropKey = '';
     newPropVal = '';
     colorDragSnapshotTaken = false;
+    textEditSnapshotTaken = false;
   });
+
+  function applyEntityLabel(
+    kind: 'actor' | 'element' | 'dependency',
+    id: string,
+    value: string,
+    recordHistory: boolean,
+  ) {
+    if (kind === 'actor') {
+      modelStore.updateActor(id, { name: value }, recordHistory);
+    } else if (kind === 'element') {
+      modelStore.updateElement(id, { name: value }, recordHistory);
+    } else {
+      modelStore.updateDependency(id, { dependumName: value }, recordHistory);
+    }
+  }
+
+  function handleLabelInput(
+    kind: 'actor' | 'element' | 'dependency',
+    id: string,
+    e: Event,
+  ) {
+    const val = (e.currentTarget as HTMLTextAreaElement).value;
+    applyEntityLabel(kind, id, val, !textEditSnapshotTaken);
+    textEditSnapshotTaken = true;
+  }
+
+  function handleLabelChange(
+    kind: 'actor' | 'element' | 'dependency',
+    id: string,
+    currentValue: string,
+    e: Event,
+  ) {
+    const val = (e.currentTarget as HTMLTextAreaElement).value;
+    if (!textEditSnapshotTaken && val !== currentValue) {
+      applyEntityLabel(kind, id, val, true);
+    }
+    textEditSnapshotTaken = false;
+  }
+
+  function handleLabelKeydown(e: KeyboardEvent) {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      if (e.isComposing || e.keyCode === 229) return;
+      e.preventDefault();
+      (e.currentTarget as HTMLTextAreaElement).blur();
+    }
+  }
 
   function resolveName(id: string): string {
     return (
@@ -336,14 +385,17 @@
 
     <label class="field">
       <span>Name</span>
-      <input
-        type="text"
+      <textarea
+        class="auto-label-textarea"
+        rows="1"
         value={selectedActor.name}
+        use:autosizeTextarea={{ value: selectedActor.name }}
+        oninput={(e) => handleLabelInput('actor', selectedActor!.id, e)}
         onchange={(e) =>
-          modelStore.updateActor(selectedActor!.id, {
-            name: (e.target as HTMLInputElement).value,
-          })}
-      />
+          handleLabelChange('actor', selectedActor!.id, selectedActor!.name, e)}
+        onblur={() => (textEditSnapshotTaken = false)}
+        onkeydown={handleLabelKeydown}
+      ></textarea>
     </label>
 
     <div class="field">
@@ -398,14 +450,22 @@
 
     <label class="field">
       <span>Label</span>
-      <input
-        type="text"
+      <textarea
+        class="auto-label-textarea"
+        rows="1"
         value={selectedElement.name}
+        use:autosizeTextarea={{ value: selectedElement.name }}
+        oninput={(e) => handleLabelInput('element', selectedElement!.id, e)}
         onchange={(e) =>
-          modelStore.updateElement(selectedElement!.id, {
-            name: (e.target as HTMLInputElement).value,
-          })}
-      />
+          handleLabelChange(
+            'element',
+            selectedElement!.id,
+            selectedElement!.name,
+            e,
+          )}
+        onblur={() => (textEditSnapshotTaken = false)}
+        onkeydown={handleLabelKeydown}
+      ></textarea>
     </label>
 
     <div class="field">
@@ -566,14 +626,22 @@
 
     <label class="field">
       <span>Dependum Label</span>
-      <input
-        type="text"
+      <textarea
+        class="auto-label-textarea"
+        rows="1"
         value={selectedDep.dependumName}
+        use:autosizeTextarea={{ value: selectedDep.dependumName }}
+        oninput={(e) => handleLabelInput('dependency', selectedDep!.id, e)}
         onchange={(e) =>
-          modelStore.updateDependency(selectedDep!.id, {
-            dependumName: (e.target as HTMLInputElement).value,
-          })}
-      />
+          handleLabelChange(
+            'dependency',
+            selectedDep!.id,
+            selectedDep!.dependumName,
+            e,
+          )}
+        onblur={() => (textEditSnapshotTaken = false)}
+        onkeydown={handleLabelKeydown}
+      ></textarea>
     </label>
 
     <div class="field">
@@ -756,6 +824,7 @@
   }
 
   .field input,
+  .field textarea,
   .field select {
     background: var(--bg-elevated);
     border: 1px solid var(--border-strong);
@@ -765,8 +834,20 @@
   }
 
   .field input:focus,
+  .field textarea:focus,
   .field select:focus {
     border-color: var(--accent-primary);
+  }
+
+  .auto-label-textarea {
+    field-sizing: content;
+    width: 100%;
+    height: auto;
+    min-block-size: 2.2lh;
+    max-block-size: 8lh;
+    resize: vertical;
+    line-height: 1.35;
+    overflow-y: auto;
   }
 
   .pill-row {

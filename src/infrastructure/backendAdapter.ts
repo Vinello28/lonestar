@@ -1,4 +1,5 @@
 import { validateModelClient } from '../domain/istarRules';
+import { layoutDiagramInPlace } from '../domain/nodeSizing';
 import type { DiagramModel, ValidationIssue } from '../domain/types';
 import {
   exportModelToPiStarJson,
@@ -254,67 +255,6 @@ function triggerBrowserDownload(filename: string, blob: Blob): void {
 
 export function clientAutoLayout(input: DiagramModel): DiagramModel {
   const model: DiagramModel = structuredClone(input);
-  if (model.actors.length === 0) return model;
-
-  const cols = Math.max(1, Math.ceil(Math.sqrt(model.actors.length)));
-  const colGap = 420;
-  const rowGap = 380;
-
-  model.actors.forEach((actor, idx) => {
-    const col = idx % cols;
-    const row = Math.floor(idx / cols);
-    actor.x = 100 + col * colGap;
-    actor.y = 100 + row * rowGap;
-
-    const inner = model.elements.filter((e) => e.actorId === actor.id);
-    if (inner.length === 0) return;
-
-    const innerCols = Math.max(1, Math.ceil(Math.sqrt(inner.length)));
-    const innerRows = Math.ceil(inner.length / innerCols);
-    actor.width = Math.max(280, innerCols * 150 + 80);
-    actor.height = Math.max(240, innerRows * 84 + 95);
-
-    inner.forEach((el, i) => {
-      const ic = i % innerCols;
-      const ir = Math.floor(i / innerCols);
-      el.x = actor.x + 40 + ic * 150;
-      el.y = actor.y + 72 + ir * 84;
-    });
-  });
-
-  model.dependencies.forEach((dep) => {
-    const depEl = dep.dependerElementId
-      ? model.elements.find((e) => e.id === dep.dependerElementId)
-      : undefined;
-    const depActor = model.actors.find((a) => a.id === dep.dependerActorId);
-    const eeEl = dep.dependeeElementId
-      ? model.elements.find((e) => e.id === dep.dependeeElementId)
-      : undefined;
-    const eeActor = model.actors.find((a) => a.id === dep.dependeeActorId);
-
-    const sx = depEl
-      ? depEl.x + depEl.width / 2
-      : depActor
-        ? depActor.x + depActor.width / 2
-        : 0;
-    const sy = depEl
-      ? depEl.y + depEl.height / 2
-      : depActor
-        ? depActor.y + depActor.height / 2
-        : 0;
-    const ex = eeEl
-      ? eeEl.x + eeEl.width / 2
-      : eeActor
-        ? eeActor.x + eeActor.width / 2
-        : 0;
-    const ey = eeEl
-      ? eeEl.y + eeEl.height / 2
-      : eeActor
-        ? eeActor.y + eeActor.height / 2
-        : 0;
-    dep.x = (sx + ex) / 2 - 55;
-    dep.y = (sy + ey) / 2 - 22;
-  });
-
+  layoutDiagramInPlace(model);
   return model;
 }

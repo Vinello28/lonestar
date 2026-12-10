@@ -1,6 +1,7 @@
 <script lang="ts">
   import { modelStore } from '../application/modelStore.svelte';
   import { uiStore } from '../application/uiStore.svelte';
+  import { computeAutoElementSize } from '../domain/nodeSizing';
   import type { ElementKind } from '../domain/types';
 
   let name = $state('');
@@ -51,15 +52,19 @@
     e.preventDefault();
     const draft = uiStore.pendingDependency;
     if (!draft) return;
+    const resolvedName = name.trim() || 'Shared Dependency';
+    const sz = computeAutoElementSize(kind, resolvedName);
+    const centerX = draft.x + 61;
+    const centerY = draft.y + 24;
     const outcome = modelStore.addDependency({
       dependerActorId: draft.dependerActorId,
       dependerElementId: draft.dependerElementId,
       dependeeActorId: draft.dependeeActorId,
       dependeeElementId: draft.dependeeElementId,
-      dependumName: name.trim() || 'Shared Dependency',
+      dependumName: resolvedName,
       dependumKind: kind,
-      x: draft.x,
-      y: draft.y,
+      x: Math.round(centerX - sz.width / 2),
+      y: Math.round(centerY - sz.height / 2),
     });
     if (!outcome.ok || !outcome.dependency) {
       uiStore.notify(outcome.error ?? 'Invalid social dependency.', 'error');

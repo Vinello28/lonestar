@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { ELEMENT_FONT_SIZE, ELEMENT_LINE_HEIGHT } from '../../domain/nodeSizing';
   import type { ElementKind } from '../../domain/types';
   import { wrapSvgLabel } from './textWrap';
 
@@ -24,10 +25,19 @@
     highlightTone = null,
   }: Props = $props();
 
-  let lines = $derived(wrapSvgLabel(name, width));
-  let lineHeight = 14;
+  let lines = $derived(
+    wrapSvgLabel(name, width, {
+      kind,
+      fontSize: ELEMENT_FONT_SIZE,
+      fontWeight: 500,
+    }),
+  );
+  const lineHeight = ELEMENT_LINE_HEIGHT;
+  let centerY = $derived(
+    kind === 'quality' ? y + height * 0.525 : y + height / 2,
+  );
   let startY = $derived(
-    y + height / 2 - ((lines.length - 1) * lineHeight) / 2 + 4,
+    centerY - ((lines.length - 1) * lineHeight) / 2 + 4,
   );
 
   let fillColor = $derived(
@@ -91,13 +101,14 @@
 </script>
 
 {#if kind === 'goal'}
+  {@const goalRadius = Math.min(height / 2, 30)}
   <rect
     {x}
     {y}
     {width}
     {height}
-    rx={height / 2}
-    ry={height / 2}
+    rx={goalRadius}
+    ry={goalRadius}
     fill={fillColor}
     stroke={strokeColor}
     stroke-width={strokeWidth}
@@ -142,6 +153,6 @@
   pointer-events="none"
 >
   {#each lines as line, idx}
-    <tspan x={x + width / 2} dy={idx === 0 ? 0 : lineHeight}>{line}</tspan>
+    <tspan x={x + width / 2} dy={idx === 0 ? 0 : lineHeight}>{line || '\u00A0'}</tspan>
   {/each}
 </text>

@@ -1,3 +1,4 @@
+import { computeAutoElementSize, getActorBadgeMetrics } from '../../domain/nodeSizing';
 import type { Actor, Dependency, DiagramModel, IntentionalElement } from '../../domain/types';
 
 export interface BoxBounds {
@@ -13,9 +14,7 @@ export interface BoxBounds {
 
 export function getActorAnchorBox(actor: Actor, forActorLink = false): BoxBounds {
   if (actor.collapsed || forActorLink) {
-    const cx = actor.x + actor.width / 2;
-    const cy = actor.collapsed ? actor.y + 42 : actor.y + 16;
-    const r = actor.collapsed ? 40 : 34;
+    const { cx, cy, r } = getActorBadgeMetrics(actor);
     return {
       cx,
       cy,
@@ -53,8 +52,10 @@ export function getElementBox(el: IntentionalElement): BoxBounds {
 }
 
 export function getDependencyBox(dep: Dependency): BoxBounds {
-  const width = 122;
-  const height = 48;
+  const { width, height } = computeAutoElementSize(
+    dep.dependumKind,
+    dep.dependumName,
+  );
   return {
     cx: dep.x + width / 2,
     cy: dep.y + height / 2,

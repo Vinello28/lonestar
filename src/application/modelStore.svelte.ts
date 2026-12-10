@@ -1,10 +1,15 @@
 import {
-  defaultElementSize,
   introducedErrorClient,
   validateModelClient,
   validateProposedDependencyClient,
   validateProposedLinkClient,
 } from '../domain/istarRules';
+import {
+  computeAutoElementSize,
+  expandActorBoundsToFitElement,
+  getActorBadgeMetrics,
+  normalizeModelElementSizes,
+} from '../domain/nodeSizing';
 import { normalizeLinkColor } from '../domain/linkColors';
 import type {
   Actor,
@@ -57,8 +62,14 @@ function withCanonicalColor<T extends { color?: string }>(
   return rest as T;
 }
 
+function createInitialModel(): DiagramModel {
+  const model = getBuiltinTemplateClient('travel');
+  normalizeModelElementSizes(model);
+  return model;
+}
+
 class ModelStore {
-  model = $state<DiagramModel>(getBuiltinTemplateClient('travel'));
+  model = $state<DiagramModel>(createInitialModel());
   past = $state<DiagramModel[]>([]);
   future = $state<DiagramModel[]>([]);
 
@@ -94,7 +105,9 @@ class ModelStore {
    * otherwise undo would bring back the previous diagram while still bound to the new file.
    */
   openDocument(model: DiagramModel, filePath: string | null = null): void {
-    this.model = cloneModel(model);
+    const next = cloneModel(model);
+    normalizeModelElementSizes(next);
+    this.model = next;
     this.past = [];
     this.future = [];
     this.markSaved(filePath, exportModelToLoneStarJson(this.model));
@@ -129,6 +142,13 @@ class ModelStore {
     this.model = prev;
   }
 
+  discardLastHistorySnapshot(): void {
+    if (this.past.length === 0) return;
+    const prev = this.past[this.past.length - 1];
+    this.past = this.past.slice(0, -1);
+    this.model = prev;
+  }
+
   redo(): void {
     if (this.future.length === 0) return;
     const next = this.future[0];
@@ -139,7 +159,9 @@ class ModelStore {
 
   replaceModel(newModel: DiagramModel): void {
     this.pushHistory();
-    this.model = cloneModel(newModel);
+    const next = cloneModel(newModel);
+    normalizeModelElementSizes(next);
+    this.model = next;
   }
 
   async loadTemplate(templateId: string): Promise<void> {
@@ -181,16 +203,17 @@ class ModelStore {
     name?: string,
   ): IntentionalElement {
     this.pushHistory();
-    const sz = defaultElementSize(kind);
     const labelMap: Record<ElementKind, string> = {
       goal: 'New Goal',
       quality: 'New Quality',
       task: 'New Task',
       resource: 'New Resource',
     };
+    const resolvedName = name ?? labelMap[kind];
+    const sz = computeAutoElementSize(kind, resolvedName);
     const element: IntentionalElement = {
       id: uid('el'),
-      name: name ?? labelMap[kind],
+      name: resolvedName,
       kind,
       actorId,
       x: Math.round(x - sz.width / 2),
@@ -211,25 +234,7 @@ class ModelStore {
   expandActorToFitElement(actorId: string, el: IntentionalElement): void {
     const actor = this.model.actors.find((a) => a.id === actorId);
     if (!actor) return;
-    const pad = 28;
-    const minRight = el.x + el.width + pad;
-    const minBottom = el.y + el.height + pad;
-    if (el.x - pad < actor.x) {
-      const shift = actor.x - (el.x - pad);
-      actor.x -= shift;
-      actor.width += shift;
-    }
-    if (el.y - 44 < actor.y) {
-      const shift = actor.y - (el.y - 44);
-      actor.y -= shift;
-      actor.height += shift;
-    }
-    if (minRight > actor.x + actor.width) {
-      actor.width = minRight - actor.x;
-    }
-    if (minBottom > actor.y + actor.height) {
-      actor.height = minBottom - actor.y;
-    }
+    expandActorBoundsToFitElement(actor, el);
   }
 
   moveActorBy(actorId: string, dx: number, dy: number): void {
@@ -334,13 +339,35 @@ class ModelStore {
   updateActor(
     actorId: string,
     patch: Partial<Pick<Actor, 'name' | 'kind' | 'collapsed' | 'customProperties'>>,
+    recordHistory = true,
   ): string | null {
     const actor = this.model.actors.find((a) => a.id === actorId);
     if (!actor) return null;
     const err = this.editError({ type: 'actor', id: actorId, patch });
     if (err) return err;
-    this.pushHistory();
+    if (recordHistory) this.pushHistory();
+    const prevBadgeR = getActorBadgeMetrics(actor).r;
+    const badgeSensitive = patch.name !== undefined || patch.kind !== undefined;
     Object.assign(actor, patch);
+    if ((badgeSensitive || patch.collapsed === false) && !actor.collapsed) {
+      const badge = getActorBadgeMetrics(actor);
+      const minW = Math.max(180, badge.r * 2 + 40);
+      const minH = Math.max(150, badge.r + 90);
+      if (actor.width < minW) {
+        actor.x -= Math.round((minW - actor.width) / 2);
+        actor.width = minW;
+      }
+      if (actor.height < minH) {
+        actor.height = minH;
+      }
+      if (badge.r > prevBadgeR || patch.collapsed === false) {
+        for (const el of this.model.elements) {
+          if (el.actorId === actorId) {
+            this.expandActorToFitElement(actorId, el);
+          }
+        }
+      }
+    }
     return null;
   }
 
@@ -349,13 +376,25 @@ class ModelStore {
     patch: Partial<
       Pick<IntentionalElement, 'name' | 'kind' | 'actorId' | 'customProperties'>
     >,
+    recordHistory = true,
   ): string | null {
     const el = this.model.elements.find((e) => e.id === elementId);
     if (!el) return null;
     const err = this.editError({ type: 'element', id: elementId, patch });
     if (err) return err;
-    this.pushHistory();
+    if (recordHistory) this.pushHistory();
+    const sizeSensitive = patch.name !== undefined || patch.kind !== undefined;
     Object.assign(el, patch);
+    if (sizeSensitive) {
+      const next = computeAutoElementSize(el.kind, el.name);
+      el.x -= Math.round((next.width - el.width) / 2);
+      el.y -= Math.round((next.height - el.height) / 2);
+      el.width = next.width;
+      el.height = next.height;
+      if (el.actorId) {
+        this.expandActorToFitElement(el.actorId, el);
+      }
+    }
     return null;
   }
 
@@ -507,6 +546,7 @@ class ModelStore {
         | 'customProperties'
       >
     >,
+    recordHistory = true,
   ): string | null {
     const dep = this.model.dependencies.find((d) => d.id === depId);
     if (!dep) return 'Dependency not found';
@@ -518,8 +558,18 @@ class ModelStore {
       const err = validateProposedDependencyClient(this.model, candidate, depId);
       if (err) return err;
     }
-    this.pushHistory();
+    if (recordHistory) this.pushHistory();
+    const sizeSensitive =
+      patch.dependumName !== undefined || patch.dependumKind !== undefined;
+    const prevSize = sizeSensitive
+      ? computeAutoElementSize(dep.dependumKind, dep.dependumName)
+      : null;
     Object.assign(dep, patch);
+    if (prevSize) {
+      const nextSize = computeAutoElementSize(dep.dependumKind, dep.dependumName);
+      dep.x -= Math.round((nextSize.width - prevSize.width) / 2);
+      dep.y -= Math.round((nextSize.height - prevSize.height) / 2);
+    }
     return null;
   }
 
